@@ -1,0 +1,127 @@
+"""Tests for auto-populating template header media on outgoing WhatsApp messages."""
+
+import unittest
+from unittest.mock import patch
+
+from whatsapp_standalone.template_media import populate_template_media
+
+
+class FakeMessage:
+	"""Stand-in `WhatsApp Message` supporting attribute and `.get()` access."""
+
+	def __init__(self, **values):
+		self.__dict__.update(values)
+
+	def get(self, key, default=None):
+		return self.__dict__.get(key, default)
+
+
+class TestPopulateTemplateMedia(unittest.TestCase):
+	def setUp(self):
+		patcher = patch("whatsapp_standalone.template_media.frappe")
+		self.frappe = patcher.start()
+		self.addCleanup(patcher.stop)
+
+	def test_populates_document_sample_with_encoded_spaces(self):
+		self.frappe.db.get_value.return_value = {
+			"header_type": "DOCUMENT",
+			"sample": "/files/Walue AI Company Profile.pdf",
+		}
+		doc = FakeMessage(
+			type="Outgoing",
+			use_template=1,
+			template="about_walue-",
+			attach=None,
+			content_type=None,
+		)
+
+		populate_template_media(doc)
+
+		self.assertEqual(doc.attach, "/files/Walue%20AI%20Company%20Profile.pdf")
+		self.assertEqual(doc.content_type, "document")
+
+	def test_populates_image_and_video_headers(self):
+		for header_type, expected_ct in (("IMAGE", "image"), ("VIDEO", "video")):
+			with self.subTest(header_type=header_type):
+				self.frappe.db.get_value.return_value = {
+					"header_type": header_type,
+					"sample": "/files/promo.png",
+				}
+				doc = FakeMessage(
+					type="Outgoing",
+					use_template=1,
+					template="promo-en",
+					attach="",
+					content_type="",
+				)
+
+				populate_template_media(doc)
+
+				self.assertEqual(doc.attach, "/files/promo.png")
+				self.assertEqual(doc.content_type, expected_ct)
+
+	def test_encodes_http_url_path_without_touching_scheme(self):
+		self.frappe.db.get_value.return_value = {
+			"header_type": "DOCUMENT",
+			"sample": "https://walue.ai/files/Company Profile.pdf",
+		}
+		doc = FakeMessage(type="Outgoing", use_template=1, template="about_walue-", attach=None)
+
+		populate_template_media(doc)
+
+		self.assertEqual(doc.attach, "https://walue.ai/files/Company%20Profile.pdf")
+
+	def test_preserves_existing_attach_and_content_type(self):
+		doc = FakeMessage(
+			type="Outgoing",
+			use_template=1,
+			template="about_walue-",
+			attach="/files/custom.pdf",
+			content_type="document",
+		)
+
+		populate_template_media(doc)
+
+		self.frappe.db.get_value.assert_not_called()
+		self.assertEqual(doc.attach, "/files/custom.pdf")
+
+	def test_preserves_existing_content_type_when_populating_attach(self):
+		self.frappe.db.get_value.return_value = {
+			"header_type": "DOCUMENT",
+			"sample": "/files/brochure.pdf",
+		}
+		doc = FakeMessage(
+			type="Outgoing",
+			use_template=1,
+			template="about_walue-",
+			attach=None,
+			content_type="document",
+		)
+
+		populate_template_media(doc)
+
+		self.assertEqual(doc.attach, "/files/brochure.pdf")
+		self.assertEqual(doc.content_type, "document")
+
+	def test_ignores_incoming_and_non_template_messages(self):
+		for doc in (
+			FakeMessage(type="Incoming", use_template=1, template="about_walue-", attach=None),
+			FakeMessage(type="Outgoing", use_template=0, template="about_walue-", attach=None),
+			FakeMessage(type="Outgoing", use_template=1, template=None, attach=None),
+		):
+			populate_template_media(doc)
+			self.assertIsNone(doc.attach)
+		self.frappe.db.get_value.assert_not_called()
+
+	def test_ignores_non_media_or_missing_sample_templates(self):
+		for template_row in (
+			None,
+			{"header_type": "TEXT", "sample": "Hello"},
+			{"header_type": "DOCUMENT", "sample": None},
+		):
+			self.frappe.db.get_value.return_value = template_row
+			doc = FakeMessage(type="Outgoing", use_template=1, template="t1", attach=None)
+
+			populate_template_media(doc)
+
+			self.assertIsNone(doc.attach)

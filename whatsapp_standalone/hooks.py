@@ -235,6 +235,7 @@ doc_events = {
 	},
 	"Communication": {"before_insert": "whatsapp_standalone.email_linking.link_email_to_lead"},
 	"WhatsApp Message": {
+		"validate": "whatsapp_standalone.template_media.populate_template_media",
 		"after_insert": "whatsapp_standalone.incoming_leads.create_lead_for_incoming_message",
 	},
 }
