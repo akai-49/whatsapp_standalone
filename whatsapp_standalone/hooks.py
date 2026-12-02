@@ -197,9 +197,11 @@ app_license = "mit"
 # ------------------------------
 #
 # Specify custom mixins to extend the standard doctype controller.
-# extend_doctype_class = {
-# 	"Task": "whatsapp_standalone.custom.task.CustomTaskMixin"
-# }
+extend_doctype_class = {
+	"WhatsApp Message": [
+		"whatsapp_standalone.template_media.WhatsAppMessageTemplateMediaMixin",
+	]
+}
 
 # Overriding Methods
 # ------------------------------
@@ -235,7 +237,6 @@ doc_events = {
 	},
 	"Communication": {"before_insert": "whatsapp_standalone.email_linking.link_email_to_lead"},
 	"WhatsApp Message": {
-		"validate": "whatsapp_standalone.template_media.populate_template_media",
 		"after_insert": "whatsapp_standalone.incoming_leads.create_lead_for_incoming_message",
 	},
 }
