@@ -18,11 +18,11 @@ MEDIA_HEADER_TYPES = ("IMAGE", "VIDEO", "DOCUMENT")
 def populate_template_media(doc, method=None):
 	"""Fill `doc.attach` and `doc.content_type` from the template's `sample` when missing.
 
-	Runs on `WhatsApp Message` `validate`, which executes before `WhatsAppMessage.before_insert`
-	(where `frappe_whatsapp` sends the message to Meta).
+	Called from `WhatsAppMessageTemplateMediaMixin.before_insert` before
+	`WhatsAppMessage.before_insert` sends the message to Meta.
 
 	Args:
-		doc: the `WhatsApp Message` being validated.
+		doc: the `WhatsApp Message` being inserted.
 		method: the doc event name; not used.
 	"""
 	if doc.get("type") != OUTGOING_TYPE or not doc.get("use_template") or not doc.get("template"):
@@ -56,3 +56,11 @@ def _encode_media_path(path: str) -> str:
 		encoded_path = quote(parsed.path, safe="/%")
 		return parsed._replace(path=encoded_path).geturl()
 	return quote(path, safe="/%")
+
+
+class WhatsAppMessageTemplateMediaMixin:
+	"""Extend `WhatsApp Message` so template media is populated before `frappe_whatsapp` sends."""
+
+	def before_insert(self):
+		populate_template_media(self)
+		super().before_insert()

@@ -3,7 +3,10 @@
 import unittest
 from unittest.mock import patch
 
-from whatsapp_standalone.template_media import populate_template_media
+from whatsapp_standalone.template_media import (
+	WhatsAppMessageTemplateMediaMixin,
+	populate_template_media,
+)
 
 
 class FakeMessage:
@@ -125,3 +128,37 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 			populate_template_media(doc)
 
 			self.assertIsNone(doc.attach)
+
+	def test_mixin_populates_attach_before_base_before_insert_runs(self):
+		seen_in_base = {}
+
+		class FakeBaseMessage:
+			def __init__(self, **values):
+				self.__dict__.update(values)
+
+			def get(self, key, default=None):
+				return self.__dict__.get(key, default)
+
+			def before_insert(self):
+				seen_in_base["attach"] = self.attach
+				seen_in_base["content_type"] = self.content_type
+
+		class ExtendedMessage(WhatsAppMessageTemplateMediaMixin, FakeBaseMessage):
+			pass
+
+		self.frappe.db.get_value.return_value = {
+			"header_type": "DOCUMENT",
+			"sample": "/files/Walue AI Company Profile.pdf",
+		}
+		doc = ExtendedMessage(
+			type="Outgoing",
+			use_template=1,
+			template="about_walue-",
+			attach=None,
+			content_type=None,
+		)
+
+		doc.before_insert()
+
+		self.assertEqual(seen_in_base["attach"], "/files/Walue%20AI%20Company%20Profile.pdf")
+		self.assertEqual(seen_in_base["content_type"], "document")
