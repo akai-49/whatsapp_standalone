@@ -109,12 +109,39 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 	def test_ignores_incoming_and_non_template_messages(self):
 		for doc in (
 			FakeMessage(type="Incoming", use_template=1, template="about_walue-", attach=None),
-			FakeMessage(type="Outgoing", use_template=0, template="about_walue-", attach=None),
 			FakeMessage(type="Outgoing", use_template=1, template=None, attach=None),
+			FakeMessage(type="Outgoing", use_template=0, template=None, attach=None),
 		):
 			populate_template_media(doc)
 			self.assertIsNone(doc.attach)
 		self.frappe.db.get_value.assert_not_called()
+
+	def test_populates_when_template_set_without_use_template(self):
+		self.frappe.db.get_value.return_value = {
+			"header_type": "IMAGE",
+			"sample": "/files/promo.png",
+		}
+		doc = FakeMessage(type="Outgoing", use_template=0, template="promo-en", attach=None, content_type=None)
+
+		populate_template_media(doc)
+
+		self.assertEqual(doc.attach, "/files/promo.png")
+		self.assertEqual(doc.content_type, "image")
+
+	def test_skips_when_message_id_already_set(self):
+		doc = FakeMessage(
+			type="Outgoing",
+			use_template=1,
+			template="about_walue-",
+			message_id="wamid.sent",
+			attach=None,
+			content_type=None,
+		)
+
+		populate_template_media(doc)
+
+		self.frappe.db.get_value.assert_not_called()
+		self.assertIsNone(doc.attach)
 
 	def test_ignores_non_media_or_missing_sample_templates(self):
 		for template_row in (
@@ -162,3 +189,111 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 
 		self.assertEqual(seen_in_base["attach"], "/files/Walue%20AI%20Company%20Profile.pdf")
 		self.assertEqual(seen_in_base["content_type"], "document")
+
+	def test_notify_sets_document_filename_from_file_doc_or_decoded_basename(self):
+		sent_payloads = []
+
+		class FakeBaseMessage:
+			def __init__(self, **values):
+				self.__dict__.update(values)
+
+			def get(self, key, default=None):
+				return self.__dict__.get(key, default)
+
+			def notify(self, data):
+				sent_payloads.append(data)
+
+		class ExtendedMessage(WhatsAppMessageTemplateMediaMixin, FakeBaseMessage):
+			pass
+
+		def get_value_with_file(doctype, filters, fieldname=None, as_dict=False):
+			if doctype == "WhatsApp Templates":
+				return "DOCUMENT"
+			if doctype == "File":
+				return "Company Profile 2026.pdf"
+			return None
+
+		self.frappe.db.get_value.side_effect = get_value_with_file
+		doc = ExtendedMessage(
+			type="Outgoing",
+			use_template=1,
+			template="about_tpl",
+			attach="/files/Company%20Profile%202026.pdf",
+		)
+		payload = {
+			"type": "template",
+			"template": {
+				"components": [
+					{
+						"type": "header",
+						"parameters": [
+							{
+								"type": "document",
+								"document": {
+									"link": "https://example.com/files/Company%20Profile%202026.pdf",
+									"filename": "document.pdf",
+								},
+							}
+						],
+					}
+				]
+			},
+		}
+
+		doc.notify(payload)
+
+		filename = sent_payloads[0]["template"]["components"][0]["parameters"][0]["document"]["filename"]
+		self.assertEqual(filename, "Company Profile 2026.pdf")
+
+		# Fallback to decoded basename when no File record exists
+		def get_value_no_file(doctype, filters, fieldname=None, as_dict=False):
+			if doctype == "WhatsApp Templates":
+				return "DOCUMENT"
+			return None
+
+		self.frappe.db.get_value.side_effect = get_value_no_file
+		payload["template"]["components"][0]["parameters"][0]["document"]["filename"] = "document.pdf"
+		doc.notify(payload)
+		filename_fallback = sent_payloads[1]["template"]["components"][0]["parameters"][0]["document"][
+			"filename"
+		]
+		self.assertEqual(filename_fallback, "Company Profile 2026.pdf")
+
+	def test_notify_adds_video_header_when_upstream_omits_it(self):
+		sent_payloads = []
+
+		class FakeBaseMessage:
+			def __init__(self, **values):
+				self.__dict__.update(values)
+
+			def get(self, key, default=None):
+				return self.__dict__.get(key, default)
+
+			def notify(self, data):
+				sent_payloads.append(data)
+
+		class ExtendedMessage(WhatsAppMessageTemplateMediaMixin, FakeBaseMessage):
+			pass
+
+		self.frappe.db.get_value.return_value = "VIDEO"
+		self.frappe.utils.get_url.return_value = "https://example.com"
+		doc = ExtendedMessage(
+			type="Outgoing",
+			use_template=1,
+			template="video_tpl",
+			attach="/files/intro%20clip.mp4",
+		)
+		payload = {
+			"type": "template",
+			"template": {"components": [{"type": "body", "parameters": []}]},
+		}
+
+		doc.notify(payload)
+
+		components = sent_payloads[0]["template"]["components"]
+		header = next((c for c in components if c.get("type") == "header"), None)
+		self.assertIsNotNone(header)
+		self.assertEqual(
+			header["parameters"],
+			[{"type": "video", "video": {"link": "https://example.com/files/intro%20clip.mp4"}}],
+		)

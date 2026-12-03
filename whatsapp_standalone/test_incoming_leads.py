@@ -45,6 +45,7 @@ class TestCreateLeadForIncomingMessage(unittest.TestCase):
 		self.after_commit = []
 		self.after_rollback = []
 		self.frappe.local.site = SITE
+		self.frappe.flags = {}
 		self.frappe.get_installed_apps.return_value = ["frappe", "crm"]
 		self.frappe.get_traceback.return_value = "traceback"
 		self.frappe.utils.strip_html.side_effect = lambda text: re.sub(r"<[^>]*>", "", text)
@@ -304,6 +305,30 @@ class TestCreateLeadForIncomingMessage(unittest.TestCase):
 		self.commit()
 
 		self.assertEqual(self.events, ["acquire", "sql", "release"])
+
+	def test_second_message_in_one_request_reuses_the_held_lock(self):
+		self.lock.acquire.side_effect = [True, False]
+
+		self.run_handler(make_message())
+		self.existing_in = {"CRM Lead"}
+		second = make_message(name="MSG-2")
+		self.run_handler(second)
+
+		self.assertEqual(self.lock.acquire.call_count, 1)
+		self.assertEqual(second.reference_name, EXISTING_NAME)
+		self.frappe.log_error.assert_not_called()
+
+	def test_lock_is_taken_again_after_the_transaction_ends(self):
+		for end in (self.commit, self.rollback):
+			with self.subTest(end=end.__name__):
+				self.lock.acquire.reset_mock()
+				self.after_commit.clear()
+				self.after_rollback.clear()
+				self.run_handler(make_message())
+				end()
+				self.run_handler(make_message())
+				self.assertEqual(self.lock.acquire.call_count, 2)
+				end()
 
 	def test_lock_that_cannot_be_acquired_skips_the_insert_and_is_logged(self):
 		self.lock.acquire.side_effect = lambda *a, **k: self.events.append("acquire") or False

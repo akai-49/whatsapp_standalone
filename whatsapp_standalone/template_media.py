@@ -7,12 +7,18 @@ template messages fail with Meta #132012 unless `attach` is filled from `templat
 before `WhatsAppMessage.before_insert` sends the request.
 """
 
-from urllib.parse import quote, urlparse
+import os
+from urllib.parse import quote, unquote, urlparse
 
 import frappe
 
+from whatsapp_standalone.delivery_errors import check_marketing_resend_allowed
+from whatsapp_standalone.template_params import populate_template_params
+
 OUTGOING_TYPE = "Outgoing"
+TEMPLATE_PAYLOAD_TYPE = "template"
 MEDIA_HEADER_TYPES = ("IMAGE", "VIDEO", "DOCUMENT")
+DEFAULT_DOCUMENT_FILENAME = "document.pdf"
 
 
 def populate_template_media(doc, method=None):
@@ -25,7 +31,7 @@ def populate_template_media(doc, method=None):
 		doc: the `WhatsApp Message` being inserted.
 		method: the doc event name; not used.
 	"""
-	if doc.get("type") != OUTGOING_TYPE or not doc.get("use_template") or not doc.get("template"):
+	if doc.get("type") != OUTGOING_TYPE or not doc.get("template") or doc.get("message_id"):
 		return
 	if doc.get("attach"):
 		return
@@ -58,9 +64,75 @@ def _encode_media_path(path: str) -> str:
 	return quote(path, safe="/%")
 
 
+def _resolve_document_filename(attach: str | None, link: str | None) -> str:
+	"""Return the `File.file_name` for an attachment, else the decoded URL basename."""
+	for candidate in _attachment_candidates(attach):
+		file_name = frappe.db.get_value("File", {"file_url": candidate}, "file_name")
+		if file_name:
+			return file_name
+
+	for raw in (attach, link):
+		if raw:
+			basename = os.path.basename(urlparse(unquote(raw)).path)
+			if basename:
+				return basename
+	return DEFAULT_DOCUMENT_FILENAME
+
+
+def _attachment_candidates(attach: str | None) -> list[str]:
+	"""Return decoded and raw attachment paths to match `File.file_url`."""
+	if not attach:
+		return []
+	decoded = unquote(attach)
+	return [decoded, attach] if decoded != attach else [attach]
+
+
+def _apply_header_media_fixes(doc, data: dict) -> None:
+	"""Fix DOCUMENT header `filename` and add missing VIDEO header before `notify()`."""
+	if not isinstance(data, dict) or data.get("type") != TEMPLATE_PAYLOAD_TYPE or not doc.get("template"):
+		return
+
+	header_type = frappe.db.get_value("WhatsApp Templates", doc.get("template"), "header_type")
+	header_type = (header_type or "").upper()
+	if header_type not in ("DOCUMENT", "VIDEO"):
+		return
+
+	template_payload = data.get("template")
+	if not isinstance(template_payload, dict):
+		return
+	components = template_payload.setdefault("components", [])
+	header = next((c for c in components if isinstance(c, dict) and c.get("type") == "header"), None)
+
+	if header_type == "DOCUMENT" and header:
+		for param in header.get("parameters", []):
+			if isinstance(param, dict) and param.get("type") == "document" and isinstance(param.get("document"), dict):
+				param["document"]["filename"] = _resolve_document_filename(
+					doc.get("attach"),
+					param["document"].get("link"),
+				)
+	elif header_type == "VIDEO" and not header and doc.get("attach"):
+		attach = doc.get("attach")
+		url = attach if attach.startswith("http") else f"{frappe.utils.get_url()}{attach}"
+		components.append(
+			{
+				"type": "header",
+				"parameters": [{"type": "video", "video": {"link": url}}],
+			}
+		)
+
+
 class WhatsAppMessageTemplateMediaMixin:
-	"""Extend `WhatsApp Message` so template media is populated before `frappe_whatsapp` sends."""
+	"""Extend `WhatsApp Message` so template media, params, and resend checks run cleanly."""
 
 	def before_insert(self):
+		"""Populate template media and user-link params before insert."""
 		populate_template_media(self)
+		populate_template_params(self)
 		super().before_insert()
+
+	def notify(self, data: dict):
+		"""Check Marketing resend cooldown, fix media headers, and delegate to `notify`."""
+		if isinstance(data, dict) and data.get("type") == TEMPLATE_PAYLOAD_TYPE and not self.get("message_id"):
+			check_marketing_resend_allowed(self)
+		_apply_header_media_fixes(self, data)
+		return super().notify(data)

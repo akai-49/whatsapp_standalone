@@ -97,6 +97,10 @@ app_license = "mit"
 
 # before_install = "whatsapp_standalone.install.before_install"
 # after_install = "whatsapp_standalone.install.after_install"
+# `after_sync` runs after `sync_fixtures` on fresh install so Custom Field columns exist;
+# `after_migrate` runs after `sync_fixtures` on site migrate.
+after_sync = ["whatsapp_standalone.indexes.ensure_whatsapp_message_indexes"]
+after_migrate = ["whatsapp_standalone.indexes.ensure_whatsapp_message_indexes"]
 
 # Uninstallation
 # ------------
@@ -208,7 +212,9 @@ extend_doctype_class = {
 #
 # Adds WhatsApp rows to the Activity tab of a CRM Lead or Deal. One app can wrap this method per site.
 override_whitelisted_methods = {
-	"crm.api.activities.get_activities": "whatsapp_standalone.activity_timeline.get_activities"
+	"crm.api.activities.get_activities": "whatsapp_standalone.activity_timeline.get_activities",
+	"frappe_whatsapp.utils.webhook.webhook": "whatsapp_standalone.webhook_adapter.webhook",
+	"crm.api.whatsapp.get_whatsapp_messages": "whatsapp_standalone.chat_view.get_whatsapp_messages",
 }
 #
 # each overriding function accepts a `data` argument;
@@ -238,6 +244,7 @@ doc_events = {
 	"Communication": {"before_insert": "whatsapp_standalone.email_linking.link_email_to_lead"},
 	"WhatsApp Message": {
 		"after_insert": "whatsapp_standalone.incoming_leads.create_lead_for_incoming_message",
+		"on_update": "whatsapp_standalone.chat_view.publish_after_commit",
 	},
 }
 
@@ -245,6 +252,20 @@ doc_events = {
 fixtures = [
 	{"dt": "CRM Lead Source", "filters": [["name", "=", "WhatsApp"]]},
 	{"dt": "Notification", "filters": [["name", "=", "New WhatsApp Lead"]]},
+	{
+		"dt": "Custom Field",
+		"filters": [
+			[
+				"name",
+				"in",
+				[
+					"WhatsApp Message-failure_code",
+					"WhatsApp Message-failure_reason",
+					"WhatsApp Message-failed_at",
+				],
+			]
+		],
+	},
 ]
 # after_request = ["whatsapp_standalone.utils.after_request"]
 after_request = ["whatsapp_standalone.crm_ui.inject_crm_tab_order_css"]

@@ -36,7 +36,7 @@ mit
 
 **WhatsApp tab right after Activity on Leads and Deals**
 
-By default Frappe CRM places the `WhatsApp` tab near the end of the Lead and Deal tab bar. This app injects a lightweight stylesheet (`whatsapp_standalone/public/css/crm_whatsapp_tab.css`) into `/crm` HTML responses via an `after_request` hook (`whatsapp_standalone/crm_ui.py`) so `WhatsApp` appears immediately after `Activity` on both Leads and Deals (desktop and mobile) without modifying upstream `crm`.
+By default Frappe CRM places the `WhatsApp` tab near the end of the Lead and Deal tab bar. This app injects a lightweight stylesheet (`whatsapp_standalone/public/css/crm_whatsapp_tab.css`) into `/crm` HTML responses via an `after_request` hook (`whatsapp_standalone/crm_ui.py`) so `WhatsApp` appears immediately after `Activity` on both Leads and Deals (desktop and mobile), and keeps bullet list markers (`li`) inside WhatsApp message bubbles (`list-style-position: inside`), without modifying upstream `crm`.
 
 **Messages sent from the WhatsApp Business mobile app (Coexistence)**
 
@@ -45,8 +45,8 @@ In Coexistence mode Meta reports each message typed in the Business app as an `s
 This app saves each echo as an outgoing `WhatsApp Message` (`whatsapp_standalone/echoes.py`, an `after_insert` hook on `WhatsApp Notification Log`). The message is not sent to Meta again. A one-time patch saves the echoes that are already in the log.
 
 - Requirement: the Meta app must be subscribed to the `smb_message_echoes` webhook field.
-- Supported: text messages and reactions.
-- Not supported yet: media sent from the Business app, and the `history` sync of older chats.
+- Supported: text messages, reactions (including removed reactions), replies (`context.id`), contacts, and media (`image`, `video`, `audio`, `document` downloaded from Graph API with MIME parameters stripped for file extensions; failed downloads still save the message row). Invalid or out-of-range echo timestamps keep the default `creation`, and changes with `"value": null` are ignored.
+- Not supported yet: the `history` sync of older chats.
 
 **Leads from incoming messages**
 
@@ -55,7 +55,7 @@ The first message from a number that is not yet a CRM Lead or CRM Deal creates a
 - The lead gets the sender's WhatsApp profile name (HTML removed, cut to 140 characters; the number if there is no usable name), `mobile_no` as `+<digits>`, source `WhatsApp` and status `New`.
 - The message is linked to the lead (or the existing lead or deal). CRM links a message when it validates it, which is before the lead of a new number exists; without this link the first message is missing from the WhatsApp tab.
 - A number is matched against `mobile_no` and `phone` of every Lead and Deal, ignoring spaces and the characters `+ - ( ) .`. A match means no new lead.
-- A Redis lock per number makes the check and the insert one step. It is held until the request transaction commits, so two messages that arrive together cannot create two leads. A second message waits at most 2 seconds for the lock; if it cannot get it, it is logged and skipped.
+- A Redis lock per number makes the check and the insert one step. It is held until the request transaction commits, so two messages that arrive together cannot create two leads. Messages from one number in the same webhook share the lock. A message from another request waits at most 2 seconds for it; if it cannot get it, it is logged and skipped.
 - A failure is rolled back and written to the Error Log as "WhatsApp lead create failed". The webhook still succeeds, so Meta does not retry.
 - Messages saved as `Outgoing`, including Business-app echoes, never create a lead.
 - Limit: a number is matched as a full digit string. A stored number without its country code is not matched.
@@ -96,10 +96,46 @@ Remove this module and its hook when Frappe CRM creates leads from WhatsApp mess
 
 Remove the email module and its hook if CRM links shared-mailbox mail to leads by itself, and the activity module and its override if CRM shows WhatsApp in the timeline by itself.
 
+**Webhook adapter (`whatsapp_standalone/webhook_adapter.py`)**
+
+Overrides `frappe_whatsapp.utils.webhook.webhook` via `override_whitelisted_methods` (`allow_guest=True`) to harden Meta webhook ingestion:
+
+- Splits multi-entry, multi-change, and multi-message/status payloads into single-item payloads, running each through upstream `post()` inside a database savepoint so one bad item does not drop the rest. When an item fails and is rolled back, its payload is stored as a `WhatsApp Notification Log` (non-raising) and included in the Error Log message.
+- Normalises `contacts` and `location` messages into readable text, `unsupported` and unknown message types into `[Unsupported message type: ...]`, missing `from` into `from_user_id`, and removed `reaction` events (missing `emoji`) into an empty emoji so `WhatsApp Message` and Activity rows record the removal.
+- Skips retried messages whose `message_id` is already saved, and logs status callbacks for unknown `message_id`s without raising.
+- Logs malformed or empty payloads to `WhatsApp Notification Log` and returns 200.
+
+**Template parameters and media (`whatsapp_standalone/template_params.py`, `whatsapp_standalone/template_media.py`)**
+
+Extends `WhatsApp Message` via `extend_doctype_class`:
+
+- `populate_template_params` resolves `Link` fields pointing to `User` (such as `lead_owner`) to the user's `full_name` via `doc.flags.custom_ref_doc` whenever `template` is set and `message_id` is empty, leaving `body_param` and existing `custom_ref_doc` untouched.
+- `WhatsAppMessageTemplateMediaMixin` populates `attach` from `template.sample` in `before_insert` (when `template` is set and `message_id` is empty), and in `notify` enforces the Marketing resend cooldown, replaces upstream's hardcoded `document.pdf` filename with `File.file_name` (or the decoded basename), and adds the `VIDEO` header component that upstream `send_template` omits.
+
+**CRM chat view (`whatsapp_standalone/chat_view.py`)**
+
+Overrides `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_methods` and hooks `WhatsApp Message` `on_update`:
+
+- Runs CRM's original `get_whatsapp_messages` first so CRM's permission checks apply unchanged.
+- Prepends image, video, or document links above template bodies, escaping HTML and entity-encoding characters read by CRM's `formatWhatsAppMessage`.
+- Resolves cross-record reactions (latest wins, empty removes) and reply quotes when the customer phone number matches and the current user has read permission on the row's reference document (unlinked rows allowed; deleted reference documents hide only that row and permission checks pass `print_logs=False` so `message_log` is untouched). Cross-record template quotes render `WhatsApp Templates.template` with `template_parameters`, `reply_message` is always a string (`[<content_type>]` or `""` when empty), and `reply_to` falls back to the replying message's `name` when the target is not in the returned list.
+- Converts `None` to `""` for `message`, `reply_message` on reply rows, and `template` on `Template` rows (without adding absent keys), even if other decorations fail.
+- Publishes the `whatsapp_message` realtime event with `after_commit=True` so CRM reloads after the transaction commits.
+
+**Delivery failure reasons (`whatsapp_standalone/delivery_errors.py`)**
+
+- Stores `failure_code`, `failure_reason`, and `failed_at` (Custom Field fixtures on `WhatsApp Message`) from Meta `failed` status webhooks, and clears them on `delivered` or `read`.
+- Displays the failure reason under failed messages in the CRM chat view (replacing `/files/` or `/private/files/` paths on failed image/video messages so CRM renders the note).
+- For code `131049` (per-user marketing template limit), shows a clear explanation and blocks resending Marketing templates (checked in `notify` when `template` is set and `message_id` is empty) to that number for `RESEND_WAIT_HOURS` (24 hours) unless an incoming message arrives at or after the latest matching `failed_at`.
+
+**Database indexes (`whatsapp_standalone/indexes.py`)**
+
+- Registers `ensure_whatsapp_message_indexes` on `after_sync` (runs after `sync_fixtures` on fresh install) and `after_migrate` (runs after `sync_fixtures` on site migrate) to idempotently create indexes on `WhatsApp Message` for `message_id`, `reply_to_message_id`, `(type, failure_code, failed_at)`, and `(type, creation)`, skipping any index whose columns are not yet present.
+
 ### Tests
 
 The tests use stub modules, so no site is needed. Run them from the bench directory (the folder that holds `apps/` and `env/`):
 
 ```bash
-env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures
+env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params whatsapp_standalone.test_chat_view whatsapp_standalone.test_delivery_errors whatsapp_standalone.test_indexes
 ```

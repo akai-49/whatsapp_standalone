@@ -13,3 +13,8 @@
 	> [role="tab"][id$="-trigger-whatsapp"] {
 	order: -1;
 }
+
+/* Keep bullet markers inside WhatsApp message bubbles (CRM renders bulleted lines as bare <li>). */
+.activity li {
+	list-style-position: inside;
+}
