@@ -97,6 +97,10 @@ app_license = "mit"
 
 # before_install = "whatsapp_standalone.install.before_install"
 # after_install = "whatsapp_standalone.install.after_install"
+# `after_sync` runs after `sync_fixtures` on fresh install so Custom Field columns exist;
+# `after_migrate` runs after `sync_fixtures` on site migrate.
+after_sync = ["whatsapp_standalone.indexes.ensure_whatsapp_message_indexes"]
+after_migrate = ["whatsapp_standalone.indexes.ensure_whatsapp_message_indexes"]
 
 # Uninstallation
 # ------------

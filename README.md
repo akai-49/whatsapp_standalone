@@ -128,10 +128,14 @@ Overrides `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_met
 - Displays the failure reason under failed messages in the CRM chat view (replacing `/files/` or `/private/files/` paths on failed image/video messages so CRM renders the note).
 - For code `131049` (per-user marketing template limit), shows a clear explanation and blocks resending Marketing templates (checked in `notify` when `template` is set and `message_id` is empty) to that number for `RESEND_WAIT_HOURS` (24 hours) unless an incoming message arrives at or after the latest matching `failed_at`.
 
+**Database indexes (`whatsapp_standalone/indexes.py`)**
+
+- Registers `ensure_whatsapp_message_indexes` on `after_sync` (runs after `sync_fixtures` on fresh install) and `after_migrate` (runs after `sync_fixtures` on site migrate) to idempotently create indexes on `WhatsApp Message` for `message_id`, `reply_to_message_id`, `(type, failure_code, failed_at)`, and `(type, creation)`, skipping any index whose columns are not yet present.
+
 ### Tests
 
 The tests use stub modules, so no site is needed. Run them from the bench directory (the folder that holds `apps/` and `env/`):
 
 ```bash
-env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params whatsapp_standalone.test_chat_view whatsapp_standalone.test_delivery_errors
+env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params whatsapp_standalone.test_chat_view whatsapp_standalone.test_delivery_errors whatsapp_standalone.test_indexes
 ```
