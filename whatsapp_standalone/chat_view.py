@@ -17,6 +17,7 @@ import frappe
 CRM_GET_MESSAGES_METHOD = "crm.api.whatsapp.get_whatsapp_messages"
 MESSAGE_DOCTYPE = "WhatsApp Message"
 TEMPLATE_DOCTYPE = "WhatsApp Templates"
+TEMPLATE_MESSAGE_TYPE = "Template"
 FILE_DOCTYPE = "File"
 MEDIA_CONTENT_TYPES = frozenset({"image", "video", "document"})
 MEDIA_CAPTION_TYPES = frozenset({"image", "video"})
@@ -52,7 +53,21 @@ def get_whatsapp_messages(reference_doctype: str, reference_name: str) -> list:
 	except Exception:
 		frappe.log_error(title=ERROR_TITLE, message=frappe.get_traceback())
 
+	_sanitize_null_strings(messages)
 	return messages
+
+
+def _sanitize_null_strings(messages: list[dict]) -> None:
+	"""Convert None to empty string for text fields expected by CRM's WhatsAppArea.vue."""
+	for msg in messages:
+		if not isinstance(msg, dict):
+			continue
+		if "message" in msg and msg["message"] is None:
+			msg["message"] = ""
+		if msg.get("is_reply") and "reply_message" in msg and msg["reply_message"] is None:
+			msg["reply_message"] = ""
+		if msg.get("message_type") == TEMPLATE_MESSAGE_TYPE and "template" in msg and msg["template"] is None:
+			msg["template"] = ""
 
 
 def publish_after_commit(doc, method=None) -> None:

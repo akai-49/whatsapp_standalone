@@ -551,6 +551,39 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		self.assertIn("Look at this", result[2]["message"])
 		self.assertIn("Caption failed", result[2]["message"])
 
+	def test_null_strings_sanitized_even_when_decorations_fail_and_absent_keys_not_added(self):
+		null_msg = make_msg(name="MSG-NULL", message=None, is_reply=1, reply_message=None)
+		null_tpl = make_msg(
+			name="MSG-TPL-NULL",
+			message=None,
+			message_type="Template",
+			template=None,
+		)
+		non_reply_non_tpl = make_msg(
+			name="MSG-NON",
+			message="ok",
+			message_type="Manual",
+			template=None,
+			is_reply=0,
+			reply_message=None,
+		)
+		minimal = {"name": "MSG-MIN"}
+		self.crm_messages = [null_msg, null_tpl, non_reply_non_tpl, minimal]
+		self.frappe.get_all.side_effect = RuntimeError("db down")
+
+		result = get_whatsapp_messages("CRM Lead", LEAD)
+
+		self.assertEqual(result[0]["message"], "")
+		self.assertEqual(result[0]["reply_message"], "")
+		self.assertEqual(result[1]["message"], "")
+		self.assertEqual(result[1]["template"], "")
+		self.assertIsNone(result[2]["template"])
+		self.assertIsNone(result[2]["reply_message"])
+		self.assertNotIn("message", result[3])
+		self.assertNotIn("reply_message", result[3])
+		self.assertNotIn("template", result[3])
+		self.frappe.log_error.assert_called_once()
+
 
 class TestPublishAfterCommit(unittest.TestCase):
 	@patch("whatsapp_standalone.chat_view.frappe")

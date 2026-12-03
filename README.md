@@ -119,6 +119,7 @@ Overrides `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_met
 - Runs CRM's original `get_whatsapp_messages` first so CRM's permission checks apply unchanged.
 - Prepends image, video, or document links above template bodies, escaping HTML and entity-encoding characters read by CRM's `formatWhatsAppMessage`.
 - Resolves cross-record reactions (latest wins, empty removes) and reply quotes when the customer phone number matches and the current user has read permission on the row's reference document (unlinked rows allowed). Cross-record template quotes render `WhatsApp Templates.template` with `template_parameters`, `reply_message` is always a string (`[<content_type>]` or `""` when empty), and `reply_to` falls back to the replying message's `name` when the target is not in the returned list.
+- Converts `None` to `""` for `message`, `reply_message` on reply rows, and `template` on `Template` rows (without adding absent keys), even if other decorations fail.
 - Publishes the `whatsapp_message` realtime event with `after_commit=True` so CRM reloads after the transaction commits.
 
 **Delivery failure reasons (`whatsapp_standalone/delivery_errors.py`)**
