@@ -105,10 +105,17 @@ Overrides `frappe_whatsapp.utils.webhook.webhook` via `override_whitelisted_meth
 - Skips retried messages whose `message_id` is already saved, and logs status callbacks for unknown `message_id`s without raising.
 - Logs malformed or empty payloads to `WhatsApp Notification Log` and returns 200.
 
+**Template parameters and media (`whatsapp_standalone/template_params.py`, `whatsapp_standalone/template_media.py`)**
+
+Extends `WhatsApp Message` via `extend_doctype_class`:
+
+- `populate_template_params` resolves `Link` fields pointing to `User` (such as `lead_owner`) to the user's `full_name` via `doc.flags.custom_ref_doc`, leaving `body_param` and existing `custom_ref_doc` untouched.
+- `WhatsAppMessageTemplateMediaMixin.notify` replaces upstream's hardcoded `document.pdf` filename with `File.file_name` (or the decoded basename) and adds the `VIDEO` header component that upstream `send_template` omits.
+
 ### Tests
 
 The tests use stub modules, so no site is needed. Run them from the bench directory (the folder that holds `apps/` and `env/`):
 
 ```bash
-env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter
+env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params
 ```
