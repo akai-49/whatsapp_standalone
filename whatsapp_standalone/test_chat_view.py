@@ -2,11 +2,16 @@
 
 import types
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import create_autospec, MagicMock, patch
 
 import frappe
+import frappe.permissions
 
-from whatsapp_standalone.chat_view import get_whatsapp_messages, publish_after_commit
+from whatsapp_standalone.chat_view import (
+	_has_reference_read_permission,
+	get_whatsapp_messages,
+	publish_after_commit,
+)
 
 CRM_METHOD = "crm.api.whatsapp.get_whatsapp_messages"
 LEAD = "CRM-LEAD-1"
@@ -49,7 +54,10 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		self.frappe.get_traceback.return_value = "traceback"
 		self.frappe.db.get_value.return_value = None
 		self.frappe.get_all.return_value = []
-		self.frappe.has_permission.return_value = True
+		# Autospec the real function: a keyword it does not accept must fail here, not only on a site.
+		self.frappe.permissions.has_permission = create_autospec(
+			frappe.permissions.has_permission, return_value=True
+		)
 		self.frappe.DoesNotExistError = frappe.DoesNotExistError
 
 	def test_crm_method_runs_first_and_permission_error_propagates(self):
@@ -436,7 +444,7 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		)
 		self.crm_messages = [target, reply_denied, reply_unlinked]
 
-		self.frappe.has_permission.side_effect = (
+		self.frappe.permissions.has_permission.side_effect = (
 			lambda dt, ptype="read", doc=None, **kwargs: doc != "DEAL-SECRET"
 		)
 		self.frappe.get_all.side_effect = [
@@ -606,12 +614,7 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		)
 		self.crm_messages = [target_deleted, target_ok, reply_deleted, reply_ok]
 
-		def has_perm(dt, ptype="read", doc=None, **kwargs):
-			if doc == "DEAL-DELETED":
-				raise frappe.DoesNotExistError("CRM Deal DEAL-DELETED not found")
-			return True
-
-		self.frappe.has_permission.side_effect = has_perm
+		self.frappe.db.exists.side_effect = lambda doctype, name: name != "DEAL-DELETED"
 		self.frappe.get_all.side_effect = [
 			[
 				{
@@ -676,11 +679,24 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		self.assertEqual(result[1]["reaction"], "❤️")
 		self.assertNotIn("reply_message", result[2])
 		self.assertEqual(result[3]["reply_message"], "Visible doc quote")
-		for call_args in self.frappe.has_permission.call_args_list:
+		for call_args in self.frappe.permissions.has_permission.call_args_list:
 			self.assertIs(call_args.kwargs.get("print_logs"), False)
 
 
 class TestPublishAfterCommit(unittest.TestCase):
+	@patch("whatsapp_standalone.chat_view.frappe")
+	def test_deleted_reference_is_never_loaded(self, mock_frappe):
+		"""Loading a missing document puts "not found" in the user's messages, even with print_logs off."""
+		mock_frappe.db.exists.return_value = None
+		cache = {}
+
+		allowed = _has_reference_read_permission(
+			{"reference_doctype": "CRM Lead", "reference_name": "CRM-LEAD-GONE"}, cache
+		)
+
+		self.assertFalse(allowed)
+		mock_frappe.permissions.has_permission.assert_not_called()
+
 	@patch("whatsapp_standalone.chat_view.frappe")
 	def test_publish_after_commit_sends_realtime_with_after_commit_true(self, mock_frappe):
 		doc = types.SimpleNamespace(

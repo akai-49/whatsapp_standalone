@@ -13,6 +13,7 @@ import os
 from urllib.parse import unquote, urlparse
 
 import frappe
+import frappe.permissions
 
 CRM_GET_MESSAGES_METHOD = "crm.api.whatsapp.get_whatsapp_messages"
 MESSAGE_DOCTYPE = "WhatsApp Message"
@@ -220,12 +221,11 @@ def _has_reference_read_permission(row: dict, cache: dict[tuple[str, str], bool]
 
 	key = (ref_dt, ref_dn)
 	if key not in cache:
-		try:
-			cache[key] = bool(
-				frappe.has_permission(ref_dt, ptype="read", doc=ref_dn, print_logs=False)
-			)
-		except frappe.DoesNotExistError:
-			cache[key] = False
+		# Loading a deleted document would tell the user its name, so look for it first.
+		cache[key] = bool(
+			frappe.db.exists(ref_dt, ref_dn)
+			and frappe.permissions.has_permission(ref_dt, ptype="read", doc=ref_dn, print_logs=False)
+		)
 	return cache[key]
 
 
