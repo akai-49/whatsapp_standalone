@@ -121,10 +121,16 @@ Overrides `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_met
 - Resolves cross-record reactions (latest wins, empty removes) and reply quotes only when the customer phone number matches.
 - Publishes the `whatsapp_message` realtime event with `after_commit=True` so CRM reloads after the transaction commits.
 
+**Delivery failure reasons (`whatsapp_standalone/delivery_errors.py`)**
+
+- Stores `failure_code`, `failure_reason`, and `failed_at` (Custom Field fixtures on `WhatsApp Message`) from Meta `failed` status webhooks, and clears them on `delivered` or `read`.
+- Displays the failure reason under failed messages in the CRM chat view.
+- For code `131049` (per-user marketing template limit), shows a clear explanation and blocks resending Marketing templates to that number for `RESEND_WAIT_HOURS` (24 hours) unless an incoming message arrives from the number first.
+
 ### Tests
 
 The tests use stub modules, so no site is needed. Run them from the bench directory (the folder that holds `apps/` and `env/`):
 
 ```bash
-env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params whatsapp_standalone.test_chat_view
+env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params whatsapp_standalone.test_chat_view whatsapp_standalone.test_delivery_errors
 ```

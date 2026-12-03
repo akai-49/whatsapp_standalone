@@ -16,6 +16,8 @@ import json
 import frappe
 from frappe_whatsapp.utils import webhook as upstream_webhook
 
+from whatsapp_standalone.delivery_errors import record_status_error
+
 SAVE_POINT = "whatsapp_webhook_item"
 MESSAGE_DOCTYPE = "WhatsApp Message"
 LOG_DOCTYPE = "WhatsApp Notification Log"
@@ -142,6 +144,7 @@ def _process_item(item: dict) -> None:
 	change = item["entry"][0]["changes"][0]
 	value = change.get("value") if isinstance(change.get("value"), dict) else {}
 
+	status_payload = None
 	if change.get("field") == MESSAGES_FIELD:
 		messages = value.get("messages")
 		if isinstance(messages, list) and messages:
@@ -151,7 +154,8 @@ def _process_item(item: dict) -> None:
 
 		statuses = value.get("statuses")
 		if isinstance(statuses, list) and statuses:
-			status_id = statuses[0].get("id")
+			status_payload = statuses[0]
+			status_id = status_payload.get("id")
 			if not status_id or not frappe.db.exists(MESSAGE_DOCTYPE, {"message_id": status_id}):
 				_log_payload(item)
 				return
@@ -160,6 +164,8 @@ def _process_item(item: dict) -> None:
 	try:
 		frappe.local.form_dict = item
 		upstream_webhook.post()
+		if status_payload:
+			record_status_error(status_payload)
 	except Exception:
 		frappe.db.rollback(save_point=SAVE_POINT)
 		frappe.log_error(title=ERROR_TITLE, message=frappe.get_traceback())

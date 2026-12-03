@@ -1,0 +1,32 @@
+[
+	{
+		"doctype": "Custom Field",
+		"dt": "WhatsApp Message",
+		"fieldname": "failure_code",
+		"fieldtype": "Data",
+		"insert_after": "status",
+		"label": "Failure Code",
+		"name": "WhatsApp Message-failure_code",
+		"read_only": 1
+	},
+	{
+		"doctype": "Custom Field",
+		"dt": "WhatsApp Message",
+		"fieldname": "failure_reason",
+		"fieldtype": "Small Text",
+		"insert_after": "failure_code",
+		"label": "Failure Reason",
+		"name": "WhatsApp Message-failure_reason",
+		"read_only": 1
+	},
+	{
+		"doctype": "Custom Field",
+		"dt": "WhatsApp Message",
+		"fieldname": "failed_at",
+		"fieldtype": "Datetime",
+		"insert_after": "failure_reason",
+		"label": "Failed At",
+		"name": "WhatsApp Message-failed_at",
+		"read_only": 1
+	}
+]

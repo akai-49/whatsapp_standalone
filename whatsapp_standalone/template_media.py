@@ -12,6 +12,7 @@ from urllib.parse import quote, unquote, urlparse
 
 import frappe
 
+from whatsapp_standalone.delivery_errors import check_marketing_resend_allowed
 from whatsapp_standalone.template_params import populate_template_params
 
 OUTGOING_TYPE = "Outgoing"
@@ -123,7 +124,8 @@ class WhatsAppMessageTemplateMediaMixin:
 	"""Extend `WhatsApp Message` so template media and params are populated before sending."""
 
 	def before_insert(self):
-		"""Populate template media and user-link parameters before upstream `before_insert`."""
+		"""Check resend cooldown, populate template media and user-link params before insert."""
+		check_marketing_resend_allowed(self)
 		populate_template_media(self)
 		populate_template_params(self)
 		super().before_insert()

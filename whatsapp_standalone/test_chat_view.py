@@ -289,6 +289,26 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		self.assertEqual(result[0]["reply_to"], "MSG-OLD")
 		self.assertEqual(result[0]["reply_to_type"], "Outgoing")
 
+	def test_failed_message_shows_failure_reason_under_message(self):
+		failed_msg = make_msg(
+			name="MSG-FAIL",
+			status="failed",
+			message_type="Template",
+			template="Promo body",
+		)
+		self.crm_messages = [failed_msg]
+		self.frappe.get_all.return_value = [
+			{
+				"name": "MSG-FAIL",
+				"failure_reason": "Not delivered: Meta limits marketing messages to this person.",
+			}
+		]
+
+		result = get_whatsapp_messages("CRM Lead", LEAD)
+
+		self.assertIn("Promo body", result[0]["template"])
+		self.assertIn("Not delivered: Meta limits marketing messages to this person", result[0]["template"])
+
 
 class TestPublishAfterCommit(unittest.TestCase):
 	@patch("whatsapp_standalone.chat_view.frappe")

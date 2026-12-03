@@ -248,6 +248,20 @@ doc_events = {
 fixtures = [
 	{"dt": "CRM Lead Source", "filters": [["name", "=", "WhatsApp"]]},
 	{"dt": "Notification", "filters": [["name", "=", "New WhatsApp Lead"]]},
+	{
+		"dt": "Custom Field",
+		"filters": [
+			[
+				"name",
+				"in",
+				[
+					"WhatsApp Message-failure_code",
+					"WhatsApp Message-failure_reason",
+					"WhatsApp Message-failed_at",
+				],
+			]
+		],
+	},
 ]
 # after_request = ["whatsapp_standalone.utils.after_request"]
 after_request = ["whatsapp_standalone.crm_ui.inject_crm_tab_order_css"]

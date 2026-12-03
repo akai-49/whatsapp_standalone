@@ -42,6 +42,7 @@ def get_whatsapp_messages(reference_doctype: str, reference_name: str) -> list:
 
 	try:
 		_decorate_template_media(messages)
+		_decorate_failure_reasons(messages)
 		_apply_cross_record_reactions(messages)
 		_apply_cross_record_replies(messages)
 	except Exception:
@@ -150,6 +151,39 @@ def _encode_for_whatsapp_formatter(text: str) -> str:
 	for char, entity in _FORMATTER_ENTITIES:
 		text = text.replace(char, entity)
 	return text
+
+
+def _decorate_failure_reasons(messages: list[dict]) -> None:
+	"""Append `failure_reason` under failed messages, escaped for `formatWhatsAppMessage`."""
+	failed_names = [
+		m["name"]
+		for m in messages
+		if isinstance(m, dict) and m.get("status") == "failed" and m.get("name")
+	]
+	if not failed_names:
+		return
+
+	rows = frappe.get_all(
+		MESSAGE_DOCTYPE,
+		filters={"name": ["in", failed_names]},
+		fields=["name", "failure_reason"],
+	)
+	reasons = {row["name"]: row["failure_reason"] for row in rows if row.get("failure_reason")}
+	if not reasons:
+		return
+
+	for msg in messages:
+		if not isinstance(msg, dict):
+			continue
+		reason = reasons.get(msg.get("name"))
+		if not reason:
+			continue
+		safe_reason = _encode_for_whatsapp_formatter(html.escape(reason, quote=True))
+		note_html = f'<div class="mt-1 text-xs text-ink-red-3">{safe_reason}</div>'
+		if msg.get("message_type") == "Template":
+			msg["template"] = f"{msg.get('template') or ''}{note_html}"
+		else:
+			msg["message"] = f"{msg.get('message') or ''}{note_html}"
 
 
 def _apply_cross_record_reactions(messages: list[dict]) -> None:
