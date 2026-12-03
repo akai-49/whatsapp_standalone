@@ -1,8 +1,26 @@
 """Inject custom CRM UI styles into Frappe CRM SPA responses."""
 
+import hashlib
+import os
+
 CRM_ROUTE_PREFIX = "/crm"
 STYLESHEET_HREF = "/assets/whatsapp_standalone/css/crm_whatsapp_tab.css"
-STYLESHEET_TAG = f'<link rel="stylesheet" href="{STYLESHEET_HREF}">'
+STYLESHEET_PATH = os.path.join(os.path.dirname(__file__), "public", "css", "crm_whatsapp_tab.css")
+VERSION_LENGTH = 12
+
+
+def versioned_href(css_path: str) -> str:
+	"""Return the stylesheet address with a version taken from the content of `css_path`.
+
+	Site assets are served as immutable for a year, so browsers fetch a changed file
+	only when its address changes.
+	"""
+	with open(css_path, "rb") as css_file:
+		version = hashlib.sha256(css_file.read()).hexdigest()[:VERSION_LENGTH]
+	return f"{STYLESHEET_HREF}?v={version}"
+
+
+STYLESHEET_TAG = f'<link rel="stylesheet" href="{versioned_href(STYLESHEET_PATH)}">'
 HTML_MIMETYPE = "text/html"
 HEAD_CLOSE_TAG = "</head>"
 

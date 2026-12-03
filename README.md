@@ -36,7 +36,7 @@ mit
 
 **WhatsApp tab right after Activity on Leads and Deals**
 
-By default Frappe CRM places the `WhatsApp` tab near the end of the Lead and Deal tab bar. This app injects a lightweight stylesheet (`whatsapp_standalone/public/css/crm_whatsapp_tab.css`) into `/crm` HTML responses via an `after_request` hook (`whatsapp_standalone/crm_ui.py`) so `WhatsApp` appears immediately after `Activity` on both Leads and Deals (desktop and mobile), and keeps bullet list markers (`li`) inside WhatsApp message bubbles (`list-style-position: inside`), without modifying upstream `crm`.
+By default Frappe CRM places the `WhatsApp` tab near the end of the Lead and Deal tab bar. This app injects a lightweight stylesheet (`whatsapp_standalone/public/css/crm_whatsapp_tab.css`) into `/crm` HTML responses via an `after_request` hook (`whatsapp_standalone/crm_ui.py`) so `WhatsApp` appears immediately after `Activity` on both Leads and Deals (desktop and mobile), and keeps bullet list markers (`li`) inside WhatsApp message bubbles (`list-style-position: inside`), without modifying upstream `crm`. The stylesheet address ends with a version taken from the file content (`?v=...`), because browsers keep site assets for one year. A changed stylesheet gets a new address after a deploy.
 
 **Messages sent from the WhatsApp Business mobile app (Coexistence)**
 
