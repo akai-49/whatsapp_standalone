@@ -94,6 +94,16 @@ class TestSyncMessageEchoes(unittest.TestCase):
 		self.assertEqual(saved["message"], "👍")
 		self.assertEqual(saved["reply_to_message_id"], "wamid.X")
 
+	def test_removed_reaction_echo_without_emoji_saves_empty_message(self):
+		echo = {"to": CUSTOMER, "id": "wamid.R_REM", "type": "reaction", "reaction": {"message_id": "wamid.X"}}
+
+		sync_message_echoes(make_log([echo]))
+
+		saved = self.saved_values()[0]
+		self.assertEqual(saved["content_type"], "reaction")
+		self.assertEqual(saved["message"], "")
+		self.assertEqual(saved["reply_to_message_id"], "wamid.X")
+
 	def test_every_echo_in_one_webhook_is_saved(self):
 		sync_message_echoes(make_log([text_echo("wamid.A"), text_echo("wamid.B", "💀")]))
 
@@ -215,6 +225,39 @@ class TestSyncMessageEchoes(unittest.TestCase):
 				self.assertEqual(doc.values["content_type"], media_type)
 				self.assertNotIsInstance(doc.send_outgoing, MagicMock)
 				self.assertTrue(doc.attach.startswith("/files/"))
+
+	@patch("whatsapp_standalone.echoes.requests.get")
+	def test_media_echo_strips_mime_parameters_for_extension(self, mock_get):
+		account_doc = MagicMock(url="https://graph.facebook.com", version="v21.0")
+		account_doc.get_password.return_value = "secret-token"
+		file_names = []
+
+		def get_doc_side_effect(arg, name=None):
+			if arg == "WhatsApp Account":
+				return account_doc
+			doc = MagicMock()
+			if isinstance(arg, dict) and arg.get("doctype") == "File":
+				file_names.append(arg["file_name"])
+				doc.file_url = f"/files/{arg['file_name']}"
+				doc.save.return_value = doc
+			else:
+				doc.name = "MSG-AUDIO"
+			return doc
+
+		self.frappe.get_doc.side_effect = get_doc_side_effect
+		self.frappe.generate_hash.return_value = "voice123"
+		meta_resp = MagicMock(status_code=200)
+		meta_resp.json.return_value = {
+			"url": "https://cdn.example/media",
+			"mime_type": "audio/ogg; codecs=opus",
+		}
+		bin_resp = MagicMock(status_code=200, content=b"ogg-bytes")
+		mock_get.side_effect = [meta_resp, bin_resp]
+
+		echo = {"to": CUSTOMER, "id": "wamid.VOICE", "type": "audio", "audio": {"id": "media-voice"}}
+		sync_message_echoes(make_log([echo]))
+
+		self.assertEqual(file_names, ["voice123.ogg"])
 
 	@patch("whatsapp_standalone.echoes.requests.get")
 	def test_failed_media_download_still_saves_row_with_type(self, mock_get):

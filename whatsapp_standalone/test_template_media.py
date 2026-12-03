@@ -109,12 +109,39 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 	def test_ignores_incoming_and_non_template_messages(self):
 		for doc in (
 			FakeMessage(type="Incoming", use_template=1, template="about_walue-", attach=None),
-			FakeMessage(type="Outgoing", use_template=0, template="about_walue-", attach=None),
 			FakeMessage(type="Outgoing", use_template=1, template=None, attach=None),
+			FakeMessage(type="Outgoing", use_template=0, template=None, attach=None),
 		):
 			populate_template_media(doc)
 			self.assertIsNone(doc.attach)
 		self.frappe.db.get_value.assert_not_called()
+
+	def test_populates_when_template_set_without_use_template(self):
+		self.frappe.db.get_value.return_value = {
+			"header_type": "IMAGE",
+			"sample": "/files/promo.png",
+		}
+		doc = FakeMessage(type="Outgoing", use_template=0, template="promo-en", attach=None, content_type=None)
+
+		populate_template_media(doc)
+
+		self.assertEqual(doc.attach, "/files/promo.png")
+		self.assertEqual(doc.content_type, "image")
+
+	def test_skips_when_message_id_already_set(self):
+		doc = FakeMessage(
+			type="Outgoing",
+			use_template=1,
+			template="about_walue-",
+			message_id="wamid.sent",
+			attach=None,
+			content_type=None,
+		)
+
+		populate_template_media(doc)
+
+		self.frappe.db.get_value.assert_not_called()
+		self.assertIsNone(doc.attach)
 
 	def test_ignores_non_media_or_missing_sample_templates(self):
 		for template_row in (

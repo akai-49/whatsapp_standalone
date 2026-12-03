@@ -112,3 +112,38 @@ class TestPopulateTemplateParams(unittest.TestCase):
 		doc_with_custom.flags.custom_ref_doc = existing
 		populate_template_params(doc_with_custom)
 		self.assertIs(doc_with_custom.flags.custom_ref_doc, existing)
+
+	def test_populates_when_template_set_without_use_template(self):
+		self._mock_db()
+		doc = FakeDoc(
+			type="Outgoing",
+			use_template=0,
+			template="welcome_tpl",
+			body_param=None,
+			reference_doctype="CRM Lead",
+			reference_name="CRM-LEAD-1",
+		)
+
+		populate_template_params(doc)
+
+		self.assertEqual(
+			doc.flags.custom_ref_doc,
+			{"first_name": "Asha", "lead_owner": "Test Owner"},
+		)
+
+	def test_skips_when_message_id_already_set(self):
+		self._mock_db()
+		doc = FakeDoc(
+			type="Outgoing",
+			use_template=1,
+			template="welcome_tpl",
+			message_id="wamid.sent",
+			body_param=None,
+			reference_doctype="CRM Lead",
+			reference_name="CRM-LEAD-1",
+		)
+
+		populate_template_params(doc)
+
+		self.assertFalse(hasattr(doc.flags, "custom_ref_doc"))
+		self.frappe.db.get_value.assert_not_called()

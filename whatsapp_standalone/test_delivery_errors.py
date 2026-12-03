@@ -162,3 +162,102 @@ class TestCheckMarketingResendAllowed(unittest.TestCase):
 		check_marketing_resend_allowed(self._doc())
 
 		self.frappe.throw.assert_not_called()
+
+	def test_incoming_before_latest_failed_at_does_not_lift_block(self):
+		first_fail = NOW - timedelta(hours=5)
+		latest_fail = NOW - timedelta(hours=2)
+		self.frappe.get_all.side_effect = [
+			[
+				{"to": CUSTOMER, "failed_at": first_fail},
+				{"to": CUSTOMER, "failed_at": latest_fail},
+			],
+			[{"from": CUSTOMER, "creation": NOW - timedelta(hours=3)}],
+		]
+
+		with self.assertRaises(RuntimeError):
+			check_marketing_resend_allowed(self._doc())
+
+		self.frappe.throw.assert_called_once_with(MARKETING_LIMIT_MESSAGE)
+
+	def test_incoming_at_or_after_latest_failed_at_lifts_block(self):
+		latest_fail = NOW - timedelta(hours=2)
+		for incoming_time in (latest_fail, latest_fail + timedelta(seconds=1)):
+			with self.subTest(incoming_time=incoming_time):
+				self.frappe.throw.reset_mock()
+				self.frappe.get_all.side_effect = [
+					[{"to": CUSTOMER, "failed_at": latest_fail}],
+					[{"from": CUSTOMER, "creation": incoming_time}],
+				]
+				check_marketing_resend_allowed(self._doc())
+				self.frappe.throw.assert_not_called()
+
+	def test_blocks_when_template_set_without_use_template(self):
+		self.frappe.get_all.side_effect = [
+			[{"to": CUSTOMER, "failed_at": NOW - timedelta(hours=1)}],
+			[],
+		]
+		doc = self._doc(use_template=0)
+
+		with self.assertRaises(RuntimeError):
+			check_marketing_resend_allowed(doc)
+
+		self.frappe.throw.assert_called_once_with(MARKETING_LIMIT_MESSAGE)
+
+
+class TestMixinResendCheck(unittest.TestCase):
+	def setUp(self):
+		from whatsapp_standalone.template_media import WhatsAppMessageTemplateMediaMixin
+
+		class FakeBase:
+			def __init__(self, **values):
+				self.__dict__.update(values)
+				self.before_insert_called = False
+				self.notified = []
+
+			def get(self, key, default=None):
+				return self.__dict__.get(key, default)
+
+			def before_insert(self):
+				self.before_insert_called = True
+
+			def notify(self, data):
+				self.notified.append(data)
+
+		class Extended(WhatsAppMessageTemplateMediaMixin, FakeBase):
+			pass
+
+		self.Extended = Extended
+
+	def test_before_insert_does_not_check_resend_when_message_id_already_set(self):
+		with patch("whatsapp_standalone.template_media.check_marketing_resend_allowed") as mock_check:
+			doc = self.Extended(
+				type="Outgoing",
+				template="promo_tpl",
+				to=CUSTOMER,
+				message_id="wamid.already_sent",
+			)
+			doc.before_insert()
+			self.assertTrue(doc.before_insert_called)
+			mock_check.assert_not_called()
+
+	def test_notify_checks_resend_only_for_template_without_message_id(self):
+		with (
+			patch("whatsapp_standalone.template_media.check_marketing_resend_allowed") as mock_check,
+			patch("whatsapp_standalone.template_media._apply_header_media_fixes"),
+		):
+			doc_no_id = self.Extended(type="Outgoing", template="promo_tpl", to=CUSTOMER, message_id=None)
+			doc_no_id.notify({"type": "template", "template": {}})
+			mock_check.assert_called_once_with(doc_no_id)
+
+			mock_check.reset_mock()
+			doc_no_id.notify({"type": "text", "text": {"body": "hi"}})
+			mock_check.assert_not_called()
+
+			doc_with_id = self.Extended(
+				type="Outgoing",
+				template="promo_tpl",
+				to=CUSTOMER,
+				message_id="wamid.existing",
+			)
+			doc_with_id.notify({"type": "template", "template": {}})
+			mock_check.assert_not_called()

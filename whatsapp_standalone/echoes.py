@@ -15,6 +15,7 @@ WEBHOOK_LOG_TEMPLATE = "Webhook"
 ECHO_STATUS = "sent"
 SAVE_POINT = "whatsapp_echo"
 MEDIA_ECHO_TYPES = frozenset({"image", "video", "audio", "document"})
+DEFAULT_FILE_EXTENSION = "bin"
 REQUEST_TIMEOUT_SECONDS = 30
 MEDIA_DOWNLOAD_ERROR_TITLE = "WhatsApp echo media download failed"
 
@@ -110,7 +111,7 @@ def _attach_echo_media(message, echo: dict, account: str) -> None:
 			return
 
 		mime_type = media_data.get("mime_type") or ""
-		ext = mime_type.split("/")[1] if "/" in mime_type else "bin"
+		ext = _extension_from_mime(mime_type)
 		file_name = media_obj.get("filename") or f"{frappe.generate_hash(length=10)}.{ext}"
 		file_doc = frappe.get_doc(
 			{
@@ -143,10 +144,8 @@ def _get_message_values(echo):
 		content = {"message": body, "content_type": "text"}
 	elif echo_type == "reaction":
 		reaction = echo.get("reaction", {})
-		if not reaction.get("emoji"):
-			return None
 		content = {
-			"message": reaction.get("emoji"),
+			"message": reaction.get("emoji") or "",
 			"content_type": "reaction",
 			"reply_to_message_id": reaction.get("message_id"),
 		}
@@ -177,6 +176,16 @@ def _get_message_values(echo):
 		values["is_reply"] = 1
 		values["reply_to_message_id"] = context["id"]
 	return values
+
+
+def _extension_from_mime(mime_type: str) -> str:
+	"""Extract file extension from a MIME type, stripping `; parameters` such as `; codecs=opus`."""
+	base_mime = mime_type.split(";", 1)[0].strip()
+	if "/" in base_mime:
+		subtype = base_mime.split("/", 1)[1].strip()
+		if subtype:
+			return subtype
+	return DEFAULT_FILE_EXTENSION
 
 
 def _format_contacts(contacts) -> str:

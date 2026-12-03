@@ -85,9 +85,9 @@ def check_marketing_resend_allowed(doc) -> None:
 	"""Throw if sending a Marketing template to a number hit by `131049` within 24 hours."""
 	if (
 		doc.get("type") != OUTGOING_TYPE
-		or not doc.get("use_template")
 		or not doc.get("template")
 		or not doc.get("to")
+		or doc.get("message_id")
 	):
 		return
 
@@ -109,18 +109,29 @@ def check_marketing_resend_allowed(doc) -> None:
 		},
 		fields=["to", "failed_at"],
 	)
-	if not any(_digits(row.get("to")) == to_digits for row in recent_failures):
+	matching_failed_ats = [
+		row["failed_at"]
+		for row in recent_failures
+		if _digits(row.get("to")) == to_digits and row.get("failed_at") is not None
+	]
+	if not matching_failed_ats:
 		return
 
+	latest_failed_at = max(matching_failed_ats)
 	recent_incoming = frappe.get_all(
 		MESSAGE_DOCTYPE,
 		filters={
 			"type": INCOMING_TYPE,
-			"creation": [">=", cutoff],
+			"creation": [">=", latest_failed_at],
 		},
 		fields=["from", "creation"],
 	)
-	if any(_digits(row.get("from")) == to_digits for row in recent_incoming):
+	if any(
+		_digits(row.get("from")) == to_digits
+		and row.get("creation") is not None
+		and row.get("creation") >= latest_failed_at
+		for row in recent_incoming
+	):
 		return
 
 	frappe.throw(MARKETING_LIMIT_MESSAGE)

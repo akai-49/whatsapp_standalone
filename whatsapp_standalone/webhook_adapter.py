@@ -168,7 +168,16 @@ def _process_item(item: dict) -> None:
 			record_status_error(status_payload)
 	except Exception:
 		frappe.db.rollback(save_point=SAVE_POINT)
-		frappe.log_error(title=ERROR_TITLE, message=frappe.get_traceback())
+		traceback_text = frappe.get_traceback()
+		payload_json = json.dumps(item, default=str)
+		try:
+			_log_payload(item)
+		except Exception:
+			pass
+		frappe.log_error(
+			title=ERROR_TITLE,
+			message=f"{traceback_text}\n\nPayload:\n{payload_json}",
+		)
 
 
 def _log_payload(data) -> None:

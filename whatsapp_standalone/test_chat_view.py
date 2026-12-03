@@ -47,6 +47,7 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		self.frappe.get_traceback.return_value = "traceback"
 		self.frappe.db.get_value.return_value = None
 		self.frappe.get_all.return_value = []
+		self.frappe.has_permission.return_value = True
 
 	def test_crm_method_runs_first_and_permission_error_propagates(self):
 		self.crm_fn.side_effect = PermissionError("Not permitted")
@@ -286,8 +287,214 @@ class TestGetWhatsappMessages(unittest.TestCase):
 
 		result = get_whatsapp_messages("CRM Lead", LEAD)
 		self.assertEqual(result[0]["reply_message"], "Earlier quote")
-		self.assertEqual(result[0]["reply_to"], "MSG-OLD")
+		self.assertEqual(result[0]["reply_to"], "MSG-REPLY")
 		self.assertEqual(result[0]["reply_to_type"], "Outgoing")
+
+	def test_reply_target_in_list_uses_target_name_and_empty_quote_is_string(self):
+		in_list_target = make_msg(
+			name="MSG-IN-LIST",
+			message_id="wamid.INLIST",
+			type="Outgoing",
+			to=CUSTOMER,
+			content_type="image",
+			message=None,
+		)
+		reply_to_in_list = make_msg(
+			name="MSG-R1",
+			message_id="wamid.R1",
+			type="Incoming",
+			**{"from": CUSTOMER, "to": None, "is_reply": 1, "reply_to_message_id": "wamid.INLIST"},
+		)
+		reply_to_empty = make_msg(
+			name="MSG-R2",
+			message_id="wamid.R2",
+			type="Incoming",
+			**{"from": CUSTOMER, "to": None, "is_reply": 1, "reply_to_message_id": "wamid.EMPTY"},
+		)
+		self.crm_messages = [in_list_target, reply_to_in_list, reply_to_empty]
+		self.frappe.get_all.side_effect = [
+			[],  # reactions
+			[
+				{
+					"name": "MSG-IN-LIST",
+					"message_id": "wamid.INLIST",
+					"type": "Outgoing",
+					"to": CUSTOMER,
+					"from": None,
+					"content_type": "image",
+					"message": None,
+					"message_type": "Manual",
+					"template": None,
+					"template_parameters": None,
+					"profile_name": None,
+					"reference_doctype": "CRM Lead",
+					"reference_name": LEAD,
+				},
+				{
+					"name": "MSG-EMPTY",
+					"message_id": "wamid.EMPTY",
+					"type": "Outgoing",
+					"to": CUSTOMER,
+					"from": None,
+					"content_type": None,
+					"message": None,
+					"message_type": "Manual",
+					"template": None,
+					"template_parameters": None,
+					"profile_name": None,
+					"reference_doctype": None,
+					"reference_name": None,
+				},
+			],
+		]
+
+		result = get_whatsapp_messages("CRM Lead", LEAD)
+		self.assertEqual(result[1]["reply_to"], "MSG-IN-LIST")
+		self.assertEqual(result[1]["reply_message"], "[image]")
+		self.assertEqual(result[2]["reply_to"], "MSG-R2")
+		self.assertEqual(result[2]["reply_message"], "")
+
+	def test_cross_record_reply_to_template_renders_body_with_parameters(self):
+		reply_tpl = make_msg(
+			name="MSG-R-TPL",
+			message_id="wamid.RT1",
+			type="Incoming",
+			**{"from": CUSTOMER, "to": None, "is_reply": 1, "reply_to_message_id": "wamid.TPL"},
+		)
+		reply_missing_tpl = make_msg(
+			name="MSG-R-MISS",
+			message_id="wamid.RT2",
+			type="Incoming",
+			**{"from": CUSTOMER, "to": None, "is_reply": 1, "reply_to_message_id": "wamid.TPL_MISS"},
+		)
+		self.crm_messages = [reply_tpl, reply_missing_tpl]
+		self.frappe.get_all.side_effect = [
+			[],  # reactions
+			[
+				{
+					"name": "MSG-TPL",
+					"message_id": "wamid.TPL",
+					"type": "Outgoing",
+					"to": CUSTOMER,
+					"from": None,
+					"content_type": "text",
+					"message": "Template message",
+					"message_type": "Template",
+					"template": "TPL-REC-NAME",
+					"template_parameters": '["Asha", "Walue"]',
+					"profile_name": None,
+					"reference_doctype": "CRM Lead",
+					"reference_name": LEAD,
+				},
+				{
+					"name": "MSG-TPL-MISS",
+					"message_id": "wamid.TPL_MISS",
+					"type": "Outgoing",
+					"to": CUSTOMER,
+					"from": None,
+					"content_type": "text",
+					"message": None,
+					"message_type": "Template",
+					"template": "MISSING-TPL-REC",
+					"template_parameters": None,
+					"profile_name": None,
+					"reference_doctype": "CRM Lead",
+					"reference_name": LEAD,
+				},
+			],
+		]
+
+		def get_value(doctype, name, fieldname, as_dict=False):
+			if doctype == "WhatsApp Templates" and name == "TPL-REC-NAME":
+				return "Hi {{1}}, welcome to {{2}}!"
+			return None
+
+		self.frappe.db.get_value.side_effect = get_value
+
+		result = get_whatsapp_messages("CRM Lead", LEAD)
+		self.assertEqual(result[0]["reply_message"], "Hi Asha, welcome to Walue!")
+		self.assertNotIn("TPL-REC-NAME", result[0]["reply_message"])
+		self.assertEqual(result[1]["reply_message"], "")
+		self.assertNotIn("MISSING-TPL-REC", result[1]["reply_message"])
+
+	def test_cross_record_reactions_and_replies_require_read_permission(self):
+		target = make_msg(name="MSG-TARGET", message_id="wamid.T1", type="Outgoing", to=CUSTOMER)
+		reply_denied = make_msg(
+			name="MSG-R-DENY",
+			message_id="wamid.R1",
+			type="Incoming",
+			**{"from": CUSTOMER, "to": None, "is_reply": 1, "reply_to_message_id": "wamid.SECRET"},
+		)
+		reply_unlinked = make_msg(
+			name="MSG-R-OPEN",
+			message_id="wamid.R2",
+			type="Incoming",
+			**{"from": CUSTOMER, "to": None, "is_reply": 1, "reply_to_message_id": "wamid.OPEN"},
+		)
+		self.crm_messages = [target, reply_denied, reply_unlinked]
+
+		self.frappe.has_permission.side_effect = lambda dt, ptype="read", doc=None: doc != "DEAL-SECRET"
+		self.frappe.get_all.side_effect = [
+			[
+				{
+					"content_type": "reaction",
+					"reply_to_message_id": "wamid.T1",
+					"message": "👍",
+					"type": "Incoming",
+					"from": CUSTOMER,
+					"to": None,
+					"reference_doctype": None,
+					"reference_name": None,
+				},
+				{
+					"content_type": "reaction",
+					"reply_to_message_id": "wamid.T1",
+					"message": "🔥",
+					"type": "Incoming",
+					"from": CUSTOMER,
+					"to": None,
+					"reference_doctype": "CRM Deal",
+					"reference_name": "DEAL-SECRET",
+				},
+			],
+			[
+				{
+					"name": "MSG-SECRET",
+					"message_id": "wamid.SECRET",
+					"type": "Outgoing",
+					"to": CUSTOMER,
+					"from": None,
+					"content_type": "text",
+					"message": "Confidential",
+					"message_type": "Manual",
+					"template": None,
+					"template_parameters": None,
+					"profile_name": None,
+					"reference_doctype": "CRM Deal",
+					"reference_name": "DEAL-SECRET",
+				},
+				{
+					"name": "MSG-OPEN",
+					"message_id": "wamid.OPEN",
+					"type": "Outgoing",
+					"to": CUSTOMER,
+					"from": None,
+					"content_type": "text",
+					"message": "Unlinked quote",
+					"message_type": "Manual",
+					"template": None,
+					"template_parameters": None,
+					"profile_name": None,
+					"reference_doctype": None,
+					"reference_name": None,
+				},
+			],
+		]
+
+		result = get_whatsapp_messages("CRM Lead", LEAD)
+		self.assertEqual(result[0]["reaction"], "👍")
+		self.assertNotIn("reply_message", result[1])
+		self.assertEqual(result[2]["reply_message"], "Unlinked quote")
 
 	def test_failed_message_shows_failure_reason_under_message(self):
 		failed_msg = make_msg(
@@ -308,6 +515,41 @@ class TestGetWhatsappMessages(unittest.TestCase):
 
 		self.assertIn("Promo body", result[0]["template"])
 		self.assertIn("Not delivered: Meta limits marketing messages to this person", result[0]["template"])
+
+	def test_failed_image_or_video_with_attach_path_replaces_path_with_failure_note(self):
+		img_path = make_msg(
+			name="MSG-IMG-PATH",
+			status="failed",
+			content_type="image",
+			message="/files/photo.jpg",
+		)
+		vid_private = make_msg(
+			name="MSG-VID-PRIV",
+			status="failed",
+			content_type="video",
+			message="/private/files/clip.mp4",
+		)
+		img_caption = make_msg(
+			name="MSG-IMG-CAP",
+			status="failed",
+			content_type="image",
+			message="Look at this",
+		)
+		self.crm_messages = [img_path, vid_private, img_caption]
+		self.frappe.get_all.return_value = [
+			{"name": "MSG-IMG-PATH", "failure_reason": "Media failed"},
+			{"name": "MSG-VID-PRIV", "failure_reason": "Video failed"},
+			{"name": "MSG-IMG-CAP", "failure_reason": "Caption failed"},
+		]
+
+		result = get_whatsapp_messages("CRM Lead", LEAD)
+
+		self.assertNotIn("/files/photo", result[0]["message"])
+		self.assertIn("Media failed", result[0]["message"])
+		self.assertNotIn("/private/files/clip", result[1]["message"])
+		self.assertIn("Video failed", result[1]["message"])
+		self.assertIn("Look at this", result[2]["message"])
+		self.assertIn("Caption failed", result[2]["message"])
 
 
 class TestPublishAfterCommit(unittest.TestCase):

@@ -16,6 +16,7 @@ from whatsapp_standalone.delivery_errors import check_marketing_resend_allowed
 from whatsapp_standalone.template_params import populate_template_params
 
 OUTGOING_TYPE = "Outgoing"
+TEMPLATE_PAYLOAD_TYPE = "template"
 MEDIA_HEADER_TYPES = ("IMAGE", "VIDEO", "DOCUMENT")
 DEFAULT_DOCUMENT_FILENAME = "document.pdf"
 
@@ -30,7 +31,7 @@ def populate_template_media(doc, method=None):
 		doc: the `WhatsApp Message` being inserted.
 		method: the doc event name; not used.
 	"""
-	if doc.get("type") != OUTGOING_TYPE or not doc.get("use_template") or not doc.get("template"):
+	if doc.get("type") != OUTGOING_TYPE or not doc.get("template") or doc.get("message_id"):
 		return
 	if doc.get("attach"):
 		return
@@ -88,7 +89,7 @@ def _attachment_candidates(attach: str | None) -> list[str]:
 
 def _apply_header_media_fixes(doc, data: dict) -> None:
 	"""Fix DOCUMENT header `filename` and add missing VIDEO header before `notify()`."""
-	if not isinstance(data, dict) or data.get("type") != "template" or not doc.get("template"):
+	if not isinstance(data, dict) or data.get("type") != TEMPLATE_PAYLOAD_TYPE or not doc.get("template"):
 		return
 
 	header_type = frappe.db.get_value("WhatsApp Templates", doc.get("template"), "header_type")
@@ -121,16 +122,17 @@ def _apply_header_media_fixes(doc, data: dict) -> None:
 
 
 class WhatsAppMessageTemplateMediaMixin:
-	"""Extend `WhatsApp Message` so template media and params are populated before sending."""
+	"""Extend `WhatsApp Message` so template media, params, and resend checks run cleanly."""
 
 	def before_insert(self):
-		"""Check resend cooldown, populate template media and user-link params before insert."""
-		check_marketing_resend_allowed(self)
+		"""Populate template media and user-link params before insert."""
 		populate_template_media(self)
 		populate_template_params(self)
 		super().before_insert()
 
 	def notify(self, data: dict):
-		"""Fix document filenames and missing video headers before upstream `notify`."""
+		"""Check Marketing resend cooldown, fix media headers, and delegate to `notify`."""
+		if isinstance(data, dict) and data.get("type") == TEMPLATE_PAYLOAD_TYPE and not self.get("message_id"):
+			check_marketing_resend_allowed(self)
 		_apply_header_media_fixes(self, data)
 		return super().notify(data)

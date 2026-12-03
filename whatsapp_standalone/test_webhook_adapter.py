@@ -279,6 +279,42 @@ class TestWebhook(unittest.TestCase):
 		self.assertEqual(posted_ids, ["wamid.OK"])
 		self.frappe.db.rollback.assert_called_once()
 		self.frappe.log_error.assert_called_once()
+		self.frappe.get_doc.assert_called_once()
+		log_doc_arg = self.frappe.get_doc.call_args[0][0]
+		self.assertEqual(log_doc_arg["doctype"], "WhatsApp Notification Log")
+		self.assertIn("wamid.FAIL", log_doc_arg["meta_data"])
+		error_msg = self.frappe.log_error.call_args.kwargs.get("message", "")
+		self.assertIn("wamid.FAIL", error_msg)
+
+	def test_failure_while_storing_rollback_log_does_not_raise_or_drop_next_item(self):
+		self.frappe.local.form_dict = _make_payload(
+			[
+				_messages_change(
+					messages=[
+						{"from": CUSTOMER, "id": "wamid.FAIL", "type": "text", "text": {"body": "Fail"}},
+						{"from": CUSTOMER, "id": "wamid.OK", "type": "text", "text": {"body": "Pass"}},
+					]
+				)
+			]
+		)
+		self.frappe.get_doc.return_value.insert.side_effect = RuntimeError("log insert failed")
+		self.frappe.get_doc.side_effect = None
+
+		posted_ids = []
+
+		def post_side_effect():
+			msg_id = self.frappe.local.form_dict["entry"][0]["changes"][0]["value"]["messages"][0]["id"]
+			if msg_id == "wamid.FAIL":
+				raise RuntimeError("boom")
+			posted_ids.append(msg_id)
+
+		_frappe_whatsapp_webhook.post.side_effect = post_side_effect
+
+		webhook()
+
+		self.assertEqual(posted_ids, ["wamid.OK"])
+		self.frappe.log_error.assert_called_once()
+		self.assertIn("wamid.FAIL", self.frappe.log_error.call_args.kwargs.get("message", ""))
 
 	def test_repeated_message_id_is_skipped(self):
 		self.frappe.local.form_dict = _make_payload(

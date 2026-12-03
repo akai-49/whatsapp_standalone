@@ -8,6 +8,7 @@ Wraps `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_methods
 """
 
 import html
+import json
 import os
 from urllib.parse import unquote, urlparse
 
@@ -18,6 +19,8 @@ MESSAGE_DOCTYPE = "WhatsApp Message"
 TEMPLATE_DOCTYPE = "WhatsApp Templates"
 FILE_DOCTYPE = "File"
 MEDIA_CONTENT_TYPES = frozenset({"image", "video", "document"})
+MEDIA_CAPTION_TYPES = frozenset({"image", "video"})
+ATTACH_PATH_PREFIXES = ("/files/", "/private/files/")
 SAFE_URL_PREFIXES = ("/", "http://", "https://")
 REALTIME_EVENT = "whatsapp_message"
 ERROR_TITLE = "WhatsApp chat view decoration failed"
@@ -41,10 +44,11 @@ def get_whatsapp_messages(reference_doctype: str, reference_name: str) -> list:
 		return messages
 
 	try:
+		perm_cache: dict[tuple[str, str], bool] = {}
 		_decorate_template_media(messages)
 		_decorate_failure_reasons(messages)
-		_apply_cross_record_reactions(messages)
-		_apply_cross_record_replies(messages)
+		_apply_cross_record_reactions(messages, perm_cache)
+		_apply_cross_record_replies(messages, perm_cache)
 	except Exception:
 		frappe.log_error(title=ERROR_TITLE, message=frappe.get_traceback())
 
@@ -182,12 +186,73 @@ def _decorate_failure_reasons(messages: list[dict]) -> None:
 		note_html = f'<div class="mt-1 text-xs text-ink-red-3">{safe_reason}</div>'
 		if msg.get("message_type") == "Template":
 			msg["template"] = f"{msg.get('template') or ''}{note_html}"
+		elif (
+			msg.get("content_type") in MEDIA_CAPTION_TYPES
+			and isinstance(msg.get("message"), str)
+			and msg["message"].startswith(ATTACH_PATH_PREFIXES)
+		):
+			msg["message"] = note_html
 		else:
 			msg["message"] = f"{msg.get('message') or ''}{note_html}"
 
 
-def _apply_cross_record_reactions(messages: list[dict]) -> None:
-	"""Apply reactions from other records when the customer phone number matches."""
+def _has_reference_read_permission(row: dict, cache: dict[tuple[str, str], bool]) -> bool:
+	"""Return True if `row` has no reference document or the user can read it."""
+	ref_dt = row.get("reference_doctype")
+	ref_dn = row.get("reference_name")
+	if not ref_dt or not ref_dn:
+		return True
+
+	key = (ref_dt, ref_dn)
+	if key not in cache:
+		cache[key] = bool(frappe.has_permission(ref_dt, ptype="read", doc=ref_dn))
+	return cache[key]
+
+
+def _parse_template_parameters(text: str, parameters: list) -> str:
+	"""Substitute `{{1}}`, `{{2}}`, ... placeholders in `text` matching CRM's formatter."""
+	for idx, param in enumerate(parameters, start=1):
+		text = text.replace("{{" + str(idx) + "}}", str(param))
+	return text
+
+
+def _render_template_quote(target: dict) -> str:
+	"""Render a Template message body with its parameters; never return the template record name."""
+	template_name = target.get("template")
+	if not template_name:
+		return ""
+	template_body = frappe.db.get_value(TEMPLATE_DOCTYPE, template_name, "template")
+	if not template_body:
+		return ""
+
+	raw_params = target.get("template_parameters")
+	if raw_params:
+		try:
+			params = json.loads(raw_params) if isinstance(raw_params, str) else raw_params
+			if isinstance(params, list):
+				return _parse_template_parameters(template_body, params)
+		except (TypeError, ValueError):
+			pass
+	return template_body
+
+
+def _resolve_reply_quote(target: dict) -> str:
+	"""Return a non-None string quote for `target`, falling back to `[<content_type>]` or `""`."""
+	if target.get("message_type") == "Template":
+		return _render_template_quote(target)
+
+	quote = target.get("message") or ""
+	if not quote:
+		content_type = target.get("content_type")
+		return f"[{content_type}]" if content_type else ""
+	return str(quote)
+
+
+def _apply_cross_record_reactions(
+	messages: list[dict],
+	perm_cache: dict[tuple[str, str], bool] | None = None,
+) -> None:
+	"""Apply reactions from other records when phone numbers match and user has read access."""
 	by_id = {}
 	for msg in messages:
 		if isinstance(msg, dict) and msg.get("message_id"):
@@ -196,13 +261,26 @@ def _apply_cross_record_reactions(messages: list[dict]) -> None:
 	if not by_id:
 		return
 
+	if perm_cache is None:
+		perm_cache = {}
+
 	reactions = frappe.get_all(
 		MESSAGE_DOCTYPE,
 		filters={
 			"content_type": "reaction",
 			"reply_to_message_id": ["in", list(by_id.keys())],
 		},
-		fields=["content_type", "reply_to_message_id", "message", "type", "from", "to", "creation"],
+		fields=[
+			"content_type",
+			"reply_to_message_id",
+			"message",
+			"type",
+			"from",
+			"to",
+			"creation",
+			"reference_doctype",
+			"reference_name",
+		],
 		order_by="creation asc",
 	)
 
@@ -212,10 +290,15 @@ def _apply_cross_record_reactions(messages: list[dict]) -> None:
 			continue
 		if not _numbers_match(target, reaction):
 			continue
+		if not _has_reference_read_permission(reaction, perm_cache):
+			continue
 		target["reaction"] = reaction.get("message") or ""
 
 
-def _apply_cross_record_replies(messages: list[dict]) -> None:
+def _apply_cross_record_replies(
+	messages: list[dict],
+	perm_cache: dict[tuple[str, str], bool] | None = None,
+) -> None:
 	"""Populate reply quote fields for replies whose target is on another record of the same number."""
 	missing_replies = [
 		msg
@@ -228,11 +311,29 @@ def _apply_cross_record_replies(messages: list[dict]) -> None:
 	if not missing_replies:
 		return
 
+	if perm_cache is None:
+		perm_cache = {}
+
+	visible_names = {m.get("name") for m in messages if isinstance(m, dict) and m.get("name")}
 	target_ids = list({m["reply_to_message_id"] for m in missing_replies})
 	targets = frappe.get_all(
 		MESSAGE_DOCTYPE,
 		filters={"message_id": ["in", target_ids]},
-		fields=["name", "message_id", "type", "from", "to", "message", "message_type", "template", "profile_name"],
+		fields=[
+			"name",
+			"message_id",
+			"type",
+			"from",
+			"to",
+			"content_type",
+			"message",
+			"message_type",
+			"template",
+			"template_parameters",
+			"profile_name",
+			"reference_doctype",
+			"reference_name",
+		],
 	)
 	targets_by_id = {t["message_id"]: t for t in targets if t.get("message_id")}
 
@@ -240,12 +341,12 @@ def _apply_cross_record_replies(messages: list[dict]) -> None:
 		target = targets_by_id.get(reply_msg["reply_to_message_id"])
 		if not target or not _numbers_match(reply_msg, target):
 			continue
+		if not _has_reference_read_permission(target, perm_cache):
+			continue
 
-		quote = target.get("message")
-		if target.get("message_type") == "Template":
-			quote = target.get("template")
-		reply_msg["reply_message"] = quote
-		reply_msg["reply_to"] = target.get("name")
+		target_name = target.get("name")
+		reply_msg["reply_message"] = _resolve_reply_quote(target)
+		reply_msg["reply_to"] = target_name if target_name in visible_names else reply_msg.get("name")
 		reply_msg["reply_to_type"] = target.get("type")
 		reply_msg["reply_to_from"] = (
 			target.get("profile_name") or target.get("from") if target.get("from") else None

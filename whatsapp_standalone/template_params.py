@@ -19,8 +19,8 @@ def populate_template_params(doc) -> None:
 	flags = getattr(doc, "flags", None)
 	if (
 		doc.get("type") != OUTGOING_TYPE
-		or not doc.get("use_template")
 		or not doc.get("template")
+		or doc.get("message_id")
 		or doc.get("body_param") is not None
 		or getattr(flags, "custom_ref_doc", None)
 		or not doc.get("reference_doctype")
