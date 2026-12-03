@@ -208,7 +208,8 @@ extend_doctype_class = {
 #
 # Adds WhatsApp rows to the Activity tab of a CRM Lead or Deal. One app can wrap this method per site.
 override_whitelisted_methods = {
-	"crm.api.activities.get_activities": "whatsapp_standalone.activity_timeline.get_activities"
+	"crm.api.activities.get_activities": "whatsapp_standalone.activity_timeline.get_activities",
+	"frappe_whatsapp.utils.webhook.webhook": "whatsapp_standalone.webhook_adapter.webhook",
 }
 #
 # each overriding function accepts a `data` argument;

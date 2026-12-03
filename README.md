@@ -96,10 +96,19 @@ Remove this module and its hook when Frappe CRM creates leads from WhatsApp mess
 
 Remove the email module and its hook if CRM links shared-mailbox mail to leads by itself, and the activity module and its override if CRM shows WhatsApp in the timeline by itself.
 
+**Webhook adapter (`whatsapp_standalone/webhook_adapter.py`)**
+
+Overrides `frappe_whatsapp.utils.webhook.webhook` via `override_whitelisted_methods` (`allow_guest=True`) to harden Meta webhook ingestion:
+
+- Splits multi-entry, multi-change, and multi-message/status payloads into single-item payloads, running each through upstream `post()` inside a database savepoint so one bad item does not drop the rest.
+- Normalises `contacts` and `location` messages into readable text, `unsupported` and unknown message types into `[Unsupported message type: ...]`, missing `from` into `from_user_id`, and removed `reaction` events (missing `emoji`) into an empty emoji so `WhatsApp Message` and Activity rows record the removal.
+- Skips retried messages whose `message_id` is already saved, and logs status callbacks for unknown `message_id`s without raising.
+- Logs malformed or empty payloads to `WhatsApp Notification Log` and returns 200.
+
 ### Tests
 
 The tests use stub modules, so no site is needed. Run them from the bench directory (the folder that holds `apps/` and `env/`):
 
 ```bash
-env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures
+env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter
 ```
