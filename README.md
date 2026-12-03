@@ -45,8 +45,8 @@ In Coexistence mode Meta reports each message typed in the Business app as an `s
 This app saves each echo as an outgoing `WhatsApp Message` (`whatsapp_standalone/echoes.py`, an `after_insert` hook on `WhatsApp Notification Log`). The message is not sent to Meta again. A one-time patch saves the echoes that are already in the log.
 
 - Requirement: the Meta app must be subscribed to the `smb_message_echoes` webhook field.
-- Supported: text messages and reactions.
-- Not supported yet: media sent from the Business app, and the `history` sync of older chats.
+- Supported: text messages, reactions, replies (`context.id`), contacts, and media (`image`, `video`, `audio`, `document` downloaded from Graph API; failed downloads still save the message row).
+- Not supported yet: the `history` sync of older chats.
 
 **Leads from incoming messages**
 

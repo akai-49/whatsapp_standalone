@@ -117,7 +117,6 @@ class TestSyncMessageEchoes(unittest.TestCase):
 		ignored = {
 			"customer message webhook": make_log([text_echo()], field="messages", key="messages"),
 			"other log type": make_log([text_echo()], template="Text Message"),
-			"media echo": make_log([{"to": CUSTOMER, "id": "wamid.I", "type": "image", "image": {"id": "1"}}]),
 			"echo without id": make_log([{"to": CUSTOMER, "type": "text", "text": {"body": "x"}}]),
 			"echo without recipient": make_log([{"id": "wamid.N", "type": "text", "text": {"body": "x"}}]),
 			"empty text": make_log([text_echo(body="")]),
@@ -138,6 +137,114 @@ class TestSyncMessageEchoes(unittest.TestCase):
 		sync_message_echoes(make_log([text_echo()]))  # must not raise
 
 		self.frappe.db.rollback.assert_called_once_with(save_point="whatsapp_echo")
+		self.frappe.log_error.assert_called_once()
+
+	def test_echo_with_context_id_sets_is_reply_and_reply_to_message_id(self):
+		echo = {**text_echo("wamid.REPLY", "Got it"), "context": {"id": "wamid.ORIG"}}
+
+		sync_message_echoes(make_log([echo]))
+
+		saved = self.saved_values()[0]
+		self.assertEqual(saved["is_reply"], 1)
+		self.assertEqual(saved["reply_to_message_id"], "wamid.ORIG")
+
+	def test_contacts_echo_is_saved_as_text(self):
+		echo = {
+			"to": CUSTOMER,
+			"id": "wamid.CONTACTS",
+			"type": "contacts",
+			"contacts": [
+				{
+					"name": {"formatted_name": "Echo Contact"},
+					"phones": [{"phone": "+15550009999"}],
+				}
+			],
+		}
+
+		sync_message_echoes(make_log([echo]))
+
+		saved = self.saved_values()[0]
+		self.assertEqual(saved["content_type"], "text")
+		self.assertIn("Echo Contact", saved["message"])
+		self.assertIn("+15550009999", saved["message"])
+
+	@patch("whatsapp_standalone.echoes.requests.get")
+	def test_media_echoes_download_file_and_never_send_to_meta(self, mock_get):
+		account_doc = MagicMock(url="https://graph.facebook.com", version="v21.0")
+		account_doc.get_password.return_value = "secret-token"
+		msg_docs = []
+
+		def get_doc_side_effect(arg, name=None):
+			if arg == "WhatsApp Account":
+				return account_doc
+			doc = MagicMock()
+			if isinstance(arg, dict) and arg.get("doctype") == "File":
+				doc.file_url = f"/files/{arg['file_name']}"
+				doc.save.return_value = doc
+			else:
+				doc.name = f"MSG-{len(msg_docs) + 1}"
+				doc.values = arg
+				msg_docs.append(doc)
+			return doc
+
+		self.frappe.get_doc.side_effect = get_doc_side_effect
+		self.frappe.generate_hash.return_value = "abc123"
+
+		for media_type, mime in (
+			("image", "image/jpeg"),
+			("video", "video/mp4"),
+			("audio", "audio/ogg"),
+			("document", "application/pdf"),
+		):
+			with self.subTest(media_type=media_type):
+				mock_get.reset_mock()
+				meta_resp = MagicMock(status_code=200)
+				meta_resp.json.return_value = {"url": "https://cdn.example/media", "mime_type": mime}
+				bin_resp = MagicMock(status_code=200, content=b"binary-bytes")
+				mock_get.side_effect = [meta_resp, bin_resp]
+
+				echo = {
+					"to": CUSTOMER,
+					"id": f"wamid.{media_type}",
+					"type": media_type,
+					media_type: {"id": f"media-{media_type}", "caption": f"Cap {media_type}"},
+				}
+				sync_message_echoes(make_log([echo]))
+
+				doc = msg_docs[-1]
+				self.assertEqual(doc.values["content_type"], media_type)
+				self.assertNotIsInstance(doc.send_outgoing, MagicMock)
+				self.assertTrue(doc.attach.startswith("/files/"))
+
+	@patch("whatsapp_standalone.echoes.requests.get")
+	def test_failed_media_download_still_saves_row_with_type(self, mock_get):
+		account_doc = MagicMock(url="https://graph.facebook.com", version="v21.0")
+		account_doc.get_password.return_value = "secret-token"
+		msg_docs = []
+
+		def get_doc_side_effect(arg, name=None):
+			if arg == "WhatsApp Account":
+				return account_doc
+			doc = MagicMock()
+			doc.name = "MSG-FAIL-DL"
+			doc.values = arg
+			msg_docs.append(doc)
+			return doc
+
+		self.frappe.get_doc.side_effect = get_doc_side_effect
+		mock_get.side_effect = RuntimeError("network error")
+
+		echo = {
+			"to": CUSTOMER,
+			"id": "wamid.IMGFAIL",
+			"type": "image",
+			"image": {"id": "media-1"},
+		}
+		sync_message_echoes(make_log([echo]))
+
+		self.assertEqual(len(msg_docs), 1)
+		self.assertEqual(msg_docs[0].values["content_type"], "image")
+		msg_docs[0].insert.assert_called_once_with(ignore_permissions=True)
 		self.frappe.log_error.assert_called_once()
 
 
