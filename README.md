@@ -55,7 +55,7 @@ The first message from a number that is not yet a CRM Lead or CRM Deal creates a
 - The lead gets the sender's WhatsApp profile name (HTML removed, cut to 140 characters; the number if there is no usable name), `mobile_no` as `+<digits>`, source `WhatsApp` and status `New`.
 - The message is linked to the lead (or the existing lead or deal). CRM links a message when it validates it, which is before the lead of a new number exists; without this link the first message is missing from the WhatsApp tab.
 - A number is matched against `mobile_no` and `phone` of every Lead and Deal, ignoring spaces and the characters `+ - ( ) .`. A match means no new lead.
-- A Redis lock per number makes the check and the insert one step. It is held until the request transaction commits, so two messages that arrive together cannot create two leads. A second message waits at most 2 seconds for the lock; if it cannot get it, it is logged and skipped.
+- A Redis lock per number makes the check and the insert one step. It is held until the request transaction commits, so two messages that arrive together cannot create two leads. Messages from one number in the same webhook share the lock. A message from another request waits at most 2 seconds for it; if it cannot get it, it is logged and skipped.
 - A failure is rolled back and written to the Error Log as "WhatsApp lead create failed". The webhook still succeeds, so Meta does not retry.
 - Messages saved as `Outgoing`, including Business-app echoes, never create a lead.
 - Limit: a number is matched as a full digit string. A stored number without its country code is not matched.

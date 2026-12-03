@@ -18,6 +18,7 @@ SAVE_POINT = "whatsapp_incoming_lead"
 LOCK_KEY_PREFIX = "whatsapp_incoming_lead"
 LOCK_TIMEOUT_SECONDS = 30
 LOCK_WAIT_SECONDS = 2
+HELD_LOCKS_FLAG = "whatsapp_held_lead_locks"
 ERROR_TITLE = "WhatsApp lead create failed"
 LOCK_ERROR_TITLE = "WhatsApp lead create skipped: number is locked"
 # `mobile_no` and `phone` are stored in mixed formats ("+91 90195 32735", "+91-98765-43210").
@@ -62,14 +63,9 @@ def _create_lead_under_lock(doc, digits):
 
 	Raises: any error from the database or Redis; the caller logs it and rolls back.
 	"""
-	lock = frappe.cache.lock(
-		_get_lock_name(digits), timeout=LOCK_TIMEOUT_SECONDS, blocking_timeout=LOCK_WAIT_SECONDS
-	)
-	if not lock.acquire():
+	if not _hold_lock(digits):
 		frappe.log_error(title=LOCK_ERROR_TITLE, message=f"WhatsApp Message {doc.name}")
 		return
-	frappe.db.after_commit.add(lambda: _release_lock(lock))
-	frappe.db.after_rollback.add(lambda: _release_lock(lock))
 
 	record = _find_record(digits)
 	if record is None:
@@ -78,6 +74,34 @@ def _create_lead_under_lock(doc, digits):
 		record = (LEAD_DOCTYPE, lead.name)
 	if not doc.get("reference_name"):
 		_link_message(doc, *record)
+
+
+def _hold_lock(digits):
+	"""Make sure this request holds the number's lock until its transaction ends.
+
+	One webhook can carry several messages from a number; the later ones reuse the lock.
+
+	Returns: False if another request holds the lock.
+
+	Side effects: takes a Redis lock and registers its release on commit and rollback.
+	"""
+	name = _get_lock_name(digits)
+	held = frappe.flags.setdefault(HELD_LOCKS_FLAG, set())
+	if name in held:
+		return True
+	lock = frappe.cache.lock(name, timeout=LOCK_TIMEOUT_SECONDS, blocking_timeout=LOCK_WAIT_SECONDS)
+	if not lock.acquire():
+		return False
+	held.add(name)
+
+	def release():
+		"""Forget and release the lock once the transaction has ended."""
+		held.discard(name)
+		_release_lock(lock)
+
+	frappe.db.after_commit.add(release)
+	frappe.db.after_rollback.add(release)
+	return True
 
 
 def _normalise_number(sender):
