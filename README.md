@@ -112,10 +112,19 @@ Extends `WhatsApp Message` via `extend_doctype_class`:
 - `populate_template_params` resolves `Link` fields pointing to `User` (such as `lead_owner`) to the user's `full_name` via `doc.flags.custom_ref_doc`, leaving `body_param` and existing `custom_ref_doc` untouched.
 - `WhatsAppMessageTemplateMediaMixin.notify` replaces upstream's hardcoded `document.pdf` filename with `File.file_name` (or the decoded basename) and adds the `VIDEO` header component that upstream `send_template` omits.
 
+**CRM chat view (`whatsapp_standalone/chat_view.py`)**
+
+Overrides `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_methods` and hooks `WhatsApp Message` `on_update`:
+
+- Runs CRM's original `get_whatsapp_messages` first so CRM's permission checks apply unchanged.
+- Prepends image, video, or document links above template bodies, escaping HTML and entity-encoding characters read by CRM's `formatWhatsAppMessage`.
+- Resolves cross-record reactions (latest wins, empty removes) and reply quotes only when the customer phone number matches.
+- Publishes the `whatsapp_message` realtime event with `after_commit=True` so CRM reloads after the transaction commits.
+
 ### Tests
 
 The tests use stub modules, so no site is needed. Run them from the bench directory (the folder that holds `apps/` and `env/`):
 
 ```bash
-env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params
+env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params whatsapp_standalone.test_chat_view
 ```

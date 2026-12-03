@@ -210,6 +210,7 @@ extend_doctype_class = {
 override_whitelisted_methods = {
 	"crm.api.activities.get_activities": "whatsapp_standalone.activity_timeline.get_activities",
 	"frappe_whatsapp.utils.webhook.webhook": "whatsapp_standalone.webhook_adapter.webhook",
+	"crm.api.whatsapp.get_whatsapp_messages": "whatsapp_standalone.chat_view.get_whatsapp_messages",
 }
 #
 # each overriding function accepts a `data` argument;
@@ -239,6 +240,7 @@ doc_events = {
 	"Communication": {"before_insert": "whatsapp_standalone.email_linking.link_email_to_lead"},
 	"WhatsApp Message": {
 		"after_insert": "whatsapp_standalone.incoming_leads.create_lead_for_incoming_message",
+		"on_update": "whatsapp_standalone.chat_view.publish_after_commit",
 	},
 }
 
