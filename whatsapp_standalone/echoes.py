@@ -50,12 +50,18 @@ def _get_echoes(meta_data):
 		changes = [change for entry in payload["entry"] for change in entry["changes"]]
 	except (TypeError, ValueError, KeyError):
 		return []
-	return [
-		(echo, change["value"].get("metadata", {}).get("phone_number_id"))
-		for change in changes
-		if change.get("field") == ECHO_FIELD
-		for echo in change.get("value", {}).get("message_echoes", [])
-	]
+	pairs = []
+	for change in changes:
+		if not isinstance(change, dict) or change.get("field") != ECHO_FIELD:
+			continue
+		value = change.get("value")
+		if not isinstance(value, dict):
+			continue
+		metadata = value.get("metadata")
+		phone_id = metadata.get("phone_number_id") if isinstance(metadata, dict) else None
+		for echo in value.get("message_echoes") or []:
+			pairs.append((echo, phone_id))
+	return pairs
 
 
 def _save_echo(echo, phone_id):
@@ -75,13 +81,23 @@ def _save_echo(echo, phone_id):
 	# outgoing message to Meta and the customer would get it twice.
 	message.send_outgoing = lambda: None
 	message.insert(ignore_permissions=True)
-	if echo.get("timestamp"):
-		sent_at = datetime.fromtimestamp(int(echo["timestamp"]), UTC).replace(tzinfo=None)
+	sent_at = _parse_echo_timestamp(echo.get("timestamp"))
+	if sent_at is not None:
 		local_sent_at = frappe.utils.convert_utc_to_system_timezone(sent_at).replace(tzinfo=None)
 		message.db_set("creation", local_sent_at, update_modified=False)
 
 	if echo.get("type") in MEDIA_ECHO_TYPES and account:
 		_attach_echo_media(message, echo, account)
+
+
+def _parse_echo_timestamp(raw_timestamp) -> datetime | None:
+	"""Convert a Unix epoch timestamp to a naive UTC datetime, or None if invalid."""
+	if not raw_timestamp:
+		return None
+	try:
+		return datetime.fromtimestamp(int(raw_timestamp), UTC).replace(tzinfo=None)
+	except (TypeError, ValueError, OverflowError, OSError):
+		return None
 
 
 def _attach_echo_media(message, echo: dict, account: str) -> None:

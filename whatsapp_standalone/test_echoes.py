@@ -302,6 +302,48 @@ class TestSyncMessageEchoes(unittest.TestCase):
 		msg_docs[0].insert.assert_called_once_with(ignore_permissions=True)
 		self.frappe.log_error.assert_called_once()
 
+	def test_invalid_or_out_of_range_timestamp_still_saves_echo(self):
+		for bad_ts in ("not-a-number", "99999999999999999"):
+			with self.subTest(timestamp=bad_ts):
+				self.frappe.reset_mock()
+				self.frappe.db.exists.return_value = None
+				self.frappe.db.get_value.return_value = None
+				msg_doc = MagicMock()
+				self.frappe.get_doc.side_effect = lambda values: msg_doc
+				echo = {
+					"to": CUSTOMER,
+					"id": f"wamid.BADTS.{bad_ts}",
+					"type": "text",
+					"timestamp": bad_ts,
+					"text": {"body": "Still saved"},
+				}
+
+				sync_message_echoes(make_log([echo]))
+
+				msg_doc.insert.assert_called_once_with(ignore_permissions=True)
+				msg_doc.db_set.assert_not_called()
+				self.frappe.db.rollback.assert_not_called()
+				self.frappe.log_error.assert_not_called()
+
+	def test_change_with_null_value_does_not_raise(self):
+		payload = json.dumps(
+			{
+				"entry": [
+					{
+						"changes": [
+							{"field": "smb_message_echoes", "value": None},
+						]
+					}
+				]
+			}
+		)
+		doc = types.SimpleNamespace(template="Webhook", meta_data=payload)
+
+		sync_message_echoes(doc)
+
+		self.frappe.get_doc.assert_not_called()
+		self.frappe.log_error.assert_not_called()
+
 
 if __name__ == "__main__":
 	unittest.main()
