@@ -6,7 +6,7 @@ from datetime import datetime
 import unittest
 from unittest.mock import MagicMock, patch
 
-from whatsapp_standalone.echoes import sync_message_echoes
+from whatsapp_standalone.echoes import format_contacts, sync_message_echoes
 
 PHONE_ID = "PHONE-ID-1"
 CUSTOMER = "15550001111"
@@ -28,6 +28,18 @@ def text_echo(message_id="wamid.A", body="Sure"):
 		"type": "text",
 		"text": {"body": body},
 	}
+
+
+class TestFormatContacts(unittest.TestCase):
+	def test_dash_in_a_name_is_not_left_for_crm_to_turn_into_a_bullet(self):
+		contacts = [{"name": {"formatted_name": "Some Person - HR"}, "phones": [{"phone": "+1 555"}]}]
+
+		self.assertEqual(format_contacts(contacts), "Some Person \u2013 HR: +1 555")
+
+	def test_hyphens_inside_words_and_numbers_are_kept(self):
+		contacts = [{"name": {"formatted_name": "Anne-Marie"}, "phones": [{"phone": "+1 555-0100"}]}]
+
+		self.assertEqual(format_contacts(contacts), "Anne-Marie: +1 555-0100")
 
 
 class TestSyncMessageEchoes(unittest.TestCase):

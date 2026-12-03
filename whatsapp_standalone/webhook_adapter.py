@@ -17,6 +17,7 @@ import frappe
 from frappe_whatsapp.utils import webhook as upstream_webhook
 
 from whatsapp_standalone.delivery_errors import record_status_error
+from whatsapp_standalone.echoes import format_contacts
 
 SAVE_POINT = "whatsapp_webhook_item"
 MESSAGE_DOCTYPE = "WhatsApp Message"
@@ -91,7 +92,7 @@ def normalise_message(message: dict) -> dict:
 		msg["reaction"] = reaction
 	elif msg_type == "contacts":
 		msg["type"] = "text"
-		msg["text"] = {"body": _format_contacts(msg.get("contacts"))}
+		msg["text"] = {"body": format_contacts(msg.get("contacts"))}
 	elif msg_type == "location":
 		msg["type"] = "text"
 		msg["text"] = {"body": _format_location(msg.get("location"))}
@@ -189,32 +190,6 @@ def _log_payload(data) -> None:
 			"meta_data": json.dumps(data, default=str),
 		}
 	).insert(ignore_permissions=True)
-
-
-def _format_contacts(contacts) -> str:
-	"""Format a Meta `contacts` list into readable plain text."""
-	if not isinstance(contacts, list) or not contacts:
-		return "Shared contact"
-
-	lines = []
-	for contact in contacts:
-		if not isinstance(contact, dict):
-			continue
-		name_obj = contact.get("name") or {}
-		name = name_obj.get("formatted_name") or name_obj.get("first_name") or ""
-		phones = [
-			p.get("phone") or p.get("wa_id")
-			for p in (contact.get("phones") or [])
-			if isinstance(p, dict) and (p.get("phone") or p.get("wa_id"))
-		]
-		if name and phones:
-			lines.append(f"{name}: {', '.join(phones)}")
-		elif name:
-			lines.append(name)
-		elif phones:
-			lines.append(", ".join(phones))
-
-	return "\n".join(lines) if lines else "Shared contact"
 
 
 def _format_location(location) -> str:

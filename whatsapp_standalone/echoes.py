@@ -157,7 +157,7 @@ def _get_message_values(echo):
 		}
 	elif echo_type == "contacts":
 		content = {
-			"message": _format_contacts(echo.get("contacts")),
+			"message": format_contacts(echo.get("contacts")),
 			"content_type": "text",
 		}
 	else:
@@ -188,7 +188,7 @@ def _extension_from_mime(mime_type: str) -> str:
 	return DEFAULT_FILE_EXTENSION
 
 
-def _format_contacts(contacts) -> str:
+def format_contacts(contacts) -> str:
 	"""Format a Meta `contacts` list into readable plain text."""
 	if not isinstance(contacts, list) or not contacts:
 		return "Shared contact"
@@ -211,4 +211,5 @@ def _format_contacts(contacts) -> str:
 		elif phones:
 			lines.append(", ".join(phones))
 
-	return "\n".join(lines) if lines else "Shared contact"
+	# CRM's chat view turns "- " anywhere in a message into a bullet.
+	return "\n".join(lines).replace("- ", "\u2013 ") if lines else "Shared contact"
