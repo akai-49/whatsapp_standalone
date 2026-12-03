@@ -1,10 +1,17 @@
 """Tests for injecting the CRM tab-order stylesheet into `/crm` HTML responses."""
 
+import hashlib
 import os
+import tempfile
 import unittest
 from types import SimpleNamespace
 
-from whatsapp_standalone.crm_ui import STYLESHEET_HREF, STYLESHEET_TAG, inject_crm_tab_order_css
+from whatsapp_standalone.crm_ui import (
+	STYLESHEET_HREF,
+	STYLESHEET_TAG,
+	inject_crm_tab_order_css,
+	versioned_href,
+)
 
 SAMPLE_HTML = (
 	"<!doctype html><html><head><title>Frappe CRM</title></head>"
@@ -48,6 +55,35 @@ class TestInjectCrmTabOrderCss(unittest.TestCase):
 		inject_crm_tab_order_css(response=response, request=SimpleNamespace(path="/crm"))
 		self.assertEqual(response.body, already)
 		self.assertEqual(response.body.count(STYLESHEET_HREF), 1)
+
+	def test_stylesheet_address_carries_the_version_of_the_shipped_file(self):
+		"""Assets are cached for a year, so a changed file needs a new address."""
+		with open(CSS_PATH, "rb") as css_file:
+			digest = hashlib.sha256(css_file.read()).hexdigest()
+
+		href = versioned_href(CSS_PATH)
+
+		self.assertTrue(href.startswith(f"{STYLESHEET_HREF}?v="))
+		self.assertTrue(digest.startswith(href.split("?v=")[1]))
+		self.assertIn(f'href="{href}"', STYLESHEET_TAG)
+
+	def test_stylesheet_address_changes_only_when_the_content_changes(self):
+		with tempfile.TemporaryDirectory() as folder:
+			path = os.path.join(folder, "style.css")
+			hrefs = []
+			for content in ("li {}", "li {}", "li { color: red; }", ""):
+				with open(path, "w") as css_file:
+					css_file.write(content)
+				hrefs.append(versioned_href(path))
+
+		self.assertEqual(hrefs[0], hrefs[1])
+		self.assertEqual(len(set(hrefs)), 3)
+
+	def test_does_not_add_a_second_link_beside_an_older_version(self):
+		older = f'<html><head><link rel="stylesheet" href="{STYLESHEET_HREF}?v=older"></head></html>'
+		response = FakeResponse(body=older)
+		inject_crm_tab_order_css(response=response, request=SimpleNamespace(path="/crm"))
+		self.assertEqual(response.body, older)
 
 	def test_skips_non_crm_routes(self):
 		for path in ("/", "/app", "/crm-form/lead", "/api/method/crm.api.activities.get_activities", ""):
