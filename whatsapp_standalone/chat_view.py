@@ -220,7 +220,12 @@ def _has_reference_read_permission(row: dict, cache: dict[tuple[str, str], bool]
 
 	key = (ref_dt, ref_dn)
 	if key not in cache:
-		cache[key] = bool(frappe.has_permission(ref_dt, ptype="read", doc=ref_dn))
+		try:
+			cache[key] = bool(
+				frappe.has_permission(ref_dt, ptype="read", doc=ref_dn, print_logs=False)
+			)
+		except frappe.DoesNotExistError:
+			cache[key] = False
 	return cache[key]
 
 

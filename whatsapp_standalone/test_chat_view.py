@@ -4,6 +4,8 @@ import types
 import unittest
 from unittest.mock import MagicMock, patch
 
+import frappe
+
 from whatsapp_standalone.chat_view import get_whatsapp_messages, publish_after_commit
 
 CRM_METHOD = "crm.api.whatsapp.get_whatsapp_messages"
@@ -48,6 +50,7 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		self.frappe.db.get_value.return_value = None
 		self.frappe.get_all.return_value = []
 		self.frappe.has_permission.return_value = True
+		self.frappe.DoesNotExistError = frappe.DoesNotExistError
 
 	def test_crm_method_runs_first_and_permission_error_propagates(self):
 		self.crm_fn.side_effect = PermissionError("Not permitted")
@@ -433,7 +436,9 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		)
 		self.crm_messages = [target, reply_denied, reply_unlinked]
 
-		self.frappe.has_permission.side_effect = lambda dt, ptype="read", doc=None: doc != "DEAL-SECRET"
+		self.frappe.has_permission.side_effect = (
+			lambda dt, ptype="read", doc=None, **kwargs: doc != "DEAL-SECRET"
+		)
 		self.frappe.get_all.side_effect = [
 			[
 				{
@@ -583,6 +588,96 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		self.assertNotIn("reply_message", result[3])
 		self.assertNotIn("template", result[3])
 		self.frappe.log_error.assert_called_once()
+
+	def test_deleted_reference_doc_hides_row_without_error_or_message_log(self):
+		target_deleted = make_msg(name="MSG-DEL", message_id="wamid.TDEL", type="Outgoing", to=CUSTOMER)
+		target_ok = make_msg(name="MSG-OK", message_id="wamid.TOK", type="Outgoing", to=CUSTOMER)
+		reply_deleted = make_msg(
+			name="MSG-R-DEL",
+			message_id="wamid.RDEL",
+			type="Incoming",
+			**{"from": CUSTOMER, "to": None, "is_reply": 1, "reply_to_message_id": "wamid.QT_DEL"},
+		)
+		reply_ok = make_msg(
+			name="MSG-R-OK",
+			message_id="wamid.ROK",
+			type="Incoming",
+			**{"from": CUSTOMER, "to": None, "is_reply": 1, "reply_to_message_id": "wamid.QT_OK"},
+		)
+		self.crm_messages = [target_deleted, target_ok, reply_deleted, reply_ok]
+
+		def has_perm(dt, ptype="read", doc=None, **kwargs):
+			if doc == "DEAL-DELETED":
+				raise frappe.DoesNotExistError("CRM Deal DEAL-DELETED not found")
+			return True
+
+		self.frappe.has_permission.side_effect = has_perm
+		self.frappe.get_all.side_effect = [
+			[
+				{
+					"content_type": "reaction",
+					"reply_to_message_id": "wamid.TDEL",
+					"message": "👍",
+					"type": "Incoming",
+					"from": CUSTOMER,
+					"to": None,
+					"reference_doctype": "CRM Deal",
+					"reference_name": "DEAL-DELETED",
+				},
+				{
+					"content_type": "reaction",
+					"reply_to_message_id": "wamid.TOK",
+					"message": "❤️",
+					"type": "Incoming",
+					"from": CUSTOMER,
+					"to": None,
+					"reference_doctype": "CRM Lead",
+					"reference_name": LEAD,
+				},
+			],
+			[
+				{
+					"name": "MSG-QT-DEL",
+					"message_id": "wamid.QT_DEL",
+					"type": "Outgoing",
+					"to": CUSTOMER,
+					"from": None,
+					"content_type": "text",
+					"message": "Deleted doc quote",
+					"message_type": "Manual",
+					"template": None,
+					"template_parameters": None,
+					"profile_name": None,
+					"reference_doctype": "CRM Deal",
+					"reference_name": "DEAL-DELETED",
+				},
+				{
+					"name": "MSG-QT-OK",
+					"message_id": "wamid.QT_OK",
+					"type": "Outgoing",
+					"to": CUSTOMER,
+					"from": None,
+					"content_type": "text",
+					"message": "Visible doc quote",
+					"message_type": "Manual",
+					"template": None,
+					"template_parameters": None,
+					"profile_name": None,
+					"reference_doctype": "CRM Lead",
+					"reference_name": LEAD,
+				},
+			],
+		]
+
+		result = get_whatsapp_messages("CRM Lead", LEAD)
+
+		self.frappe.log_error.assert_not_called()
+		self.assertNotIn("reaction", result[0])
+		self.assertEqual(result[1]["reaction"], "❤️")
+		self.assertNotIn("reply_message", result[2])
+		self.assertEqual(result[3]["reply_message"], "Visible doc quote")
+		for call_args in self.frappe.has_permission.call_args_list:
+			self.assertIs(call_args.kwargs.get("print_logs"), False)
 
 
 class TestPublishAfterCommit(unittest.TestCase):
