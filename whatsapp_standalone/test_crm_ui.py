@@ -90,6 +90,14 @@ class TestInjectCrmTabOrderCss(unittest.TestCase):
 		self.assertIn("order: -2;", css)
 		self.assertIn("order: -1;", css)
 
+	def test_css_keeps_bullet_points_inside_whatsapp_bubble(self):
+		with open(CSS_PATH) as css_file:
+			css = css_file.read()
+
+		self.assertIn(".activity", css)
+		self.assertIn("li", css)
+		self.assertIn("list-style-position: inside;", css)
+
 
 if __name__ == "__main__":
 	unittest.main()
