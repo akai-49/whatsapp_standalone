@@ -133,10 +133,14 @@ Overrides `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_met
 
 - Registers `ensure_whatsapp_message_indexes` on `after_sync` (runs after `sync_fixtures` on fresh install) and `after_migrate` (runs after `sync_fixtures` on site migrate) to idempotently create indexes on `WhatsApp Message` for `message_id`, `reply_to_message_id`, `(type, failure_code, failed_at)`, and `(type, creation)`, skipping any index whose columns are not yet present.
 
+**Media file names (`whatsapp_standalone/media_files.py`)**
+
+- Extends `File` via `extend_doctype_class` (`WhatsAppMediaFileMixin`) to strip trailing `; codecs=...` MIME parameters following a file extension from `file_name` in `before_insert` when `attached_to_doctype == "WhatsApp Message"`, so voice notes like `.ogg; codecs=opus` are saved as `.ogg` and served with the right `Content-Type`.
+
 ### Tests
 
 The tests use stub modules, so no site is needed. Run them from the bench directory (the folder that holds `apps/` and `env/`):
 
 ```bash
-env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params whatsapp_standalone.test_chat_view whatsapp_standalone.test_delivery_errors whatsapp_standalone.test_indexes
+env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params whatsapp_standalone.test_chat_view whatsapp_standalone.test_delivery_errors whatsapp_standalone.test_indexes whatsapp_standalone.test_media_files
 ```
