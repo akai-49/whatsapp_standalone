@@ -271,7 +271,7 @@ fixtures = [
 	},
 ]
 # after_request = ["whatsapp_standalone.utils.after_request"]
-after_request = ["whatsapp_standalone.crm_ui.inject_crm_tab_order_css"]
+after_request = ["whatsapp_standalone.crm_ui.inject_crm_assets"]
 
 # Job Events
 # ----------

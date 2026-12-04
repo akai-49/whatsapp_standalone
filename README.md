@@ -36,7 +36,13 @@ mit
 
 **WhatsApp tab right after Activity on Leads and Deals**
 
-By default Frappe CRM places the `WhatsApp` tab near the end of the Lead and Deal tab bar. This app injects a lightweight stylesheet (`whatsapp_standalone/public/css/crm_whatsapp_tab.css`) into `/crm` HTML responses via an `after_request` hook (`whatsapp_standalone/crm_ui.py`) so `WhatsApp` appears immediately after `Activity` on both Leads and Deals (desktop and mobile), and keeps bullet list markers (`li`) inside WhatsApp message bubbles (`list-style-position: inside`), without modifying upstream `crm`. The stylesheet address ends with a version taken from the file content (`?v=...`), because browsers keep site assets for one year. A changed stylesheet gets a new address after a deploy.
+By default Frappe CRM places the `WhatsApp` tab near the end of the Lead and Deal tab bar. This app injects a lightweight stylesheet (`whatsapp_standalone/public/css/crm_whatsapp_tab.css`) and browser script (`whatsapp_standalone/public/js/crm_whatsapp_chat.js`) into `/crm` HTML responses via an `after_request` hook (`whatsapp_standalone/crm_ui.py`, `inject_crm_assets`) so `WhatsApp` appears immediately after `Activity` on both Leads and Deals (desktop and mobile), and keeps bullet list markers (`li`) inside WhatsApp message bubbles (`list-style-position: inside`), without modifying upstream `crm`. Both asset addresses end with a version taken from the file content (`?v=...`), because browsers keep site assets for one year. A changed asset gets a new address after a deploy.
+
+The injected script (`crm_whatsapp_chat.js`) also fixes three WhatsApp chat UX issues in CRM (and depends on CRM's current markup, such as the message box placeholder, `.activity` rows, `[role="menuitem"]`, and `.grid-cols-12 button[title]`):
+
+- Pressing `Enter` (without `Shift` or IME composition) in the WhatsApp message box prevents inserting a newline while keeping focus, and blocks sending when the trimmed message is blank.
+- When CRM's timeline is sorted newest-first, scrolling the first `.activity` row into view is redirected to the last sibling `.activity` row so the latest WhatsApp message is shown.
+- Choosing `Reply` from a message menu or picking an emoji from the emoji picker refocuses the WhatsApp message box after a short delay.
 
 **Messages sent from the WhatsApp Business mobile app (Coexistence)**
 
