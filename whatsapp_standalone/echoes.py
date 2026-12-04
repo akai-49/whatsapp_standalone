@@ -14,10 +14,11 @@ ECHO_FIELD = "smb_message_echoes"
 WEBHOOK_LOG_TEMPLATE = "Webhook"
 ECHO_STATUS = "sent"
 SAVE_POINT = "whatsapp_echo"
-MEDIA_ECHO_TYPES = frozenset({"image", "video", "audio", "document"})
+MEDIA_ECHO_TYPES = frozenset({"image", "video", "audio", "document", "sticker"})
 DEFAULT_FILE_EXTENSION = "bin"
 REQUEST_TIMEOUT_SECONDS = 30
 MEDIA_DOWNLOAD_ERROR_TITLE = "WhatsApp echo media download failed"
+MAPS_BASE_URL = "https://maps.google.com/?q="
 
 
 def sync_message_echoes(doc, method=None):
@@ -169,11 +170,16 @@ def _get_message_values(echo):
 		media_obj = echo.get(echo_type) or {}
 		content = {
 			"message": media_obj.get("caption") or "",
-			"content_type": echo_type,
+			"content_type": "image" if echo_type == "sticker" else echo_type,
 		}
 	elif echo_type == "contacts":
 		content = {
 			"message": format_contacts(echo.get("contacts")),
+			"content_type": "text",
+		}
+	elif echo_type == "location":
+		content = {
+			"message": format_location(echo.get("location")),
 			"content_type": "text",
 		}
 	else:
@@ -229,3 +235,18 @@ def format_contacts(contacts) -> str:
 
 	# CRM's chat view turns "- " anywhere in a message into a bullet.
 	return "\n".join(lines).replace("- ", "\u2013 ") if lines else "Shared contact"
+
+
+def format_location(location) -> str:
+	"""Format a Meta `location` object into readable plain text with a map link."""
+	if not isinstance(location, dict):
+		return "Shared location"
+
+	parts = [p for p in (location.get("name"), location.get("address")) if p]
+	lat = location.get("latitude")
+	lng = location.get("longitude")
+	if lat is not None and lng is not None:
+		parts.append(f"{MAPS_BASE_URL}{lat},{lng}")
+
+	# CRM's chat view turns "- " anywhere in a message into a bullet.
+	return "\n".join(parts).replace("- ", "\u2013 ") if parts else "Shared location"

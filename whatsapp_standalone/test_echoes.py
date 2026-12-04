@@ -6,7 +6,7 @@ from datetime import datetime
 import unittest
 from unittest.mock import MagicMock, patch
 
-from whatsapp_standalone.echoes import format_contacts, sync_message_echoes
+from whatsapp_standalone.echoes import MAPS_BASE_URL, format_contacts, sync_message_echoes
 
 PHONE_ID = "PHONE-ID-1"
 CUSTOMER = "15550001111"
@@ -237,6 +237,52 @@ class TestSyncMessageEchoes(unittest.TestCase):
 				self.assertEqual(doc.values["content_type"], media_type)
 				self.assertNotIsInstance(doc.send_outgoing, MagicMock)
 				self.assertTrue(doc.attach.startswith("/files/"))
+
+	@patch("whatsapp_standalone.echoes.requests.get")
+	def test_sticker_echo_is_saved_as_an_image_with_its_file(self, mock_get):
+		account_doc = MagicMock(url="https://graph.facebook.com", version="v21.0")
+		account_doc.get_password.return_value = "secret-token"
+		saved, file_names = [], []
+
+		def get_doc_side_effect(arg, name=None):
+			if arg == "WhatsApp Account":
+				return account_doc
+			doc = MagicMock()
+			if isinstance(arg, dict) and arg.get("doctype") == "File":
+				file_names.append(arg["file_name"])
+				doc.file_url = f"/files/{arg['file_name']}"
+				doc.save.return_value = doc
+			else:
+				doc.values = arg
+				saved.append(doc)
+			return doc
+
+		self.frappe.get_doc.side_effect = get_doc_side_effect
+		self.frappe.generate_hash.return_value = "st123"
+		meta_resp = MagicMock(status_code=200)
+		meta_resp.json.return_value = {"url": "https://cdn.example/media", "mime_type": "image/webp"}
+		mock_get.side_effect = [meta_resp, MagicMock(status_code=200, content=b"webp")]
+
+		echo = {"to": CUSTOMER, "id": "wamid.ST", "type": "sticker", "sticker": {"id": "media-st"}}
+		sync_message_echoes(make_log([echo]))
+
+		self.assertEqual(saved[0].values["content_type"], "image")
+		self.assertEqual(saved[0].values["message"], "")
+		self.assertEqual(file_names, ["st123.webp"])
+		self.assertEqual(saved[0].attach, "/files/st123.webp")
+
+	def test_location_echo_is_saved_as_text_with_a_map_link(self):
+		location = {"latitude": -33.5, "longitude": 151.25, "name": "Office - Annex", "address": "Test Street"}
+		sync_message_echoes(make_log([{"to": CUSTOMER, "id": "wamid.LOC", "type": "location", "location": location}]))
+
+		saved = self.saved_values()[0]
+		self.assertEqual(saved["content_type"], "text")
+		self.assertEqual(saved["message"], f"Office \u2013 Annex\nTest Street\n{MAPS_BASE_URL}-33.5,151.25")
+
+	def test_location_echo_without_details_still_saves(self):
+		sync_message_echoes(make_log([{"to": CUSTOMER, "id": "wamid.LOC0", "type": "location"}]))
+
+		self.assertEqual(self.saved_values()[0]["message"], "Shared location")
 
 	@patch("whatsapp_standalone.echoes.requests.get")
 	def test_media_echo_strips_mime_parameters_for_extension(self, mock_get):

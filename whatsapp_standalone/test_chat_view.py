@@ -7,6 +7,7 @@ from unittest.mock import create_autospec, MagicMock, patch
 import frappe
 import frappe.permissions
 
+from whatsapp_standalone.echoes import MAPS_BASE_URL
 from whatsapp_standalone.chat_view import (
 	_has_reference_read_permission,
 	get_whatsapp_messages,
@@ -681,6 +682,47 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		self.assertEqual(result[3]["reply_message"], "Visible doc quote")
 		for call_args in self.frappe.permissions.has_permission.call_args_list:
 			self.assertIs(call_args.kwargs.get("print_logs"), False)
+
+
+class TestMapLinks(unittest.TestCase):
+	def setUp(self):
+		patcher = patch("whatsapp_standalone.chat_view.frappe")
+		self.frappe = patcher.start()
+		self.addCleanup(patcher.stop)
+		self.frappe.db.get_value.return_value = None
+		self.frappe.get_all.return_value = []
+
+	def decorate(self, **extra):
+		message = make_msg(**extra)
+		self.frappe.get_attr.return_value = lambda dt, dn: [message]
+		return get_whatsapp_messages("CRM Lead", LEAD)[0]["message"]
+
+	def link(self, url):
+		return f'<a href="{url}" rel="noopener noreferrer" style="text-decoration:underline">{url}</a>'
+
+	def test_a_map_address_on_its_own_line_becomes_a_link(self):
+		for coordinates in ("12.5,77.25", "-33.5,-70.25", "0,0"):
+			with self.subTest(coordinates=coordinates):
+				url = f"{MAPS_BASE_URL}{coordinates}"
+				self.assertEqual(self.decorate(message=f"Office\n{url}"), f"Office\n{self.link(url)}")
+
+	def test_text_that_is_not_exactly_a_map_address_is_left_alone(self):
+		url = f"{MAPS_BASE_URL}12.5,77.25"
+		for text in (
+			"Hello",
+			"",
+			f'<a href="{url}">map</a>',
+			f'{url}"onmouseover="x',
+			f"{MAPS_BASE_URL}<script>",
+			f"x{url}",
+		):
+			with self.subTest(text=text):
+				self.assertEqual(self.decorate(message=text), text)
+
+	def test_only_text_messages_are_changed(self):
+		url = f"{MAPS_BASE_URL}12.5,77.25"
+		self.assertEqual(self.decorate(message=url, content_type="document"), url)
+		self.assertEqual(self.decorate(message=None), "")
 
 
 class TestPublishAfterCommit(unittest.TestCase):

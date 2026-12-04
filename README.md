@@ -45,7 +45,7 @@ In Coexistence mode Meta reports each message typed in the Business app as an `s
 This app saves each echo as an outgoing `WhatsApp Message` (`whatsapp_standalone/echoes.py`, an `after_insert` hook on `WhatsApp Notification Log`). The message is not sent to Meta again. A one-time patch saves the echoes that are already in the log.
 
 - Requirement: the Meta app must be subscribed to the `smb_message_echoes` webhook field.
-- Supported: text messages, reactions (including removed reactions), replies (`context.id`), contacts, and media (`image`, `video`, `audio`, `document` downloaded from Graph API with MIME parameters stripped for file extensions; failed downloads still save the message row). Invalid or out-of-range echo timestamps keep the default `creation`, and changes with `"value": null` are ignored.
+- Supported: text messages, reactions (including removed reactions), replies (`context.id`), contacts, locations (formatted with a Google Maps link), stickers (saved as `image`), and media (`image`, `video`, `audio`, `document`, `sticker` downloaded from Graph API with MIME parameters stripped for file extensions; failed downloads still save the message row). Invalid or out-of-range echo timestamps keep the default `creation`, and changes with `"value": null` are ignored.
 - Not supported yet: the `history` sync of older chats.
 
 **Leads from incoming messages**
@@ -101,7 +101,7 @@ Remove the email module and its hook if CRM links shared-mailbox mail to leads b
 Overrides `frappe_whatsapp.utils.webhook.webhook` via `override_whitelisted_methods` (`allow_guest=True`) to harden Meta webhook ingestion:
 
 - Splits multi-entry, multi-change, and multi-message/status payloads into single-item payloads, running each through upstream `post()` inside a database savepoint so one bad item does not drop the rest. When an item fails and is rolled back, its payload is stored as a `WhatsApp Notification Log` (non-raising) and included in the Error Log message.
-- Normalises `contacts` and `location` messages into readable text, `unsupported` and unknown message types into `[Unsupported message type: ...]`, missing `from` into `from_user_id`, and removed `reaction` events (missing `emoji`) into an empty emoji so `WhatsApp Message` and Activity rows record the removal.
+- Normalises `contacts` and `location` messages into readable text, `sticker` messages with an `id` into `image` (so upstream downloads and CRM renders them), `unsupported` and unknown message types (including `sticker` without an `id`) into `[Unsupported message type: ...]`, missing `from` into `from_user_id`, and removed `reaction` events (missing `emoji`) into an empty emoji so `WhatsApp Message` and Activity rows record the removal.
 - Skips retried messages whose `message_id` is already saved, and logs status callbacks for unknown `message_id`s without raising.
 - Logs malformed or empty payloads to `WhatsApp Notification Log` and returns 200.
 
@@ -118,6 +118,7 @@ Overrides `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_met
 
 - Runs CRM's original `get_whatsapp_messages` first so CRM's permission checks apply unchanged.
 - Prepends image, video, or document links above template bodies, escaping HTML and entity-encoding characters read by CRM's `formatWhatsAppMessage`.
+- Turns standalone `https://maps.google.com/?q=<lat>,<lng>` links in non-template text messages into clickable underlined `<a>` links in the CRM chat.
 - Resolves cross-record reactions (latest wins, empty removes) and reply quotes when the customer phone number matches and the current user has read permission on the row's reference document (unlinked rows allowed; deleted reference documents hide only that row and permission checks pass `print_logs=False` so `message_log` is untouched). Cross-record template quotes render `WhatsApp Templates.template` with `template_parameters`, `reply_message` is always a string (`[<content_type>]` or `""` when empty), and `reply_to` falls back to the replying message's `name` when the target is not in the returned list.
 - Converts `None` to `""` for `message`, `reply_message` on reply rows, and `template` on `Template` rows (without adding absent keys), even if other decorations fail.
 - Publishes the `whatsapp_message` realtime event with `after_commit=True` so CRM reloads after the transaction commits.
