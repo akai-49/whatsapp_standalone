@@ -202,9 +202,12 @@ after_migrate = ["whatsapp_standalone.indexes.ensure_whatsapp_message_indexes"]
 #
 # Specify custom mixins to extend the standard doctype controller.
 extend_doctype_class = {
+	"File": [
+		"whatsapp_standalone.media_files.WhatsAppMediaFileMixin",
+	],
 	"WhatsApp Message": [
 		"whatsapp_standalone.template_media.WhatsAppMessageTemplateMediaMixin",
-	]
+	],
 }
 
 # Overriding Methods
@@ -268,7 +271,7 @@ fixtures = [
 	},
 ]
 # after_request = ["whatsapp_standalone.utils.after_request"]
-after_request = ["whatsapp_standalone.crm_ui.inject_crm_tab_order_css"]
+after_request = ["whatsapp_standalone.crm_ui.inject_crm_assets"]
 
 # Job Events
 # ----------

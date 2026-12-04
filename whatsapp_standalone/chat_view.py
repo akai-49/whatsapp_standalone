@@ -10,10 +10,13 @@ Wraps `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_methods
 import html
 import json
 import os
+import re
 from urllib.parse import unquote, urlparse
 
 import frappe
 import frappe.permissions
+
+from whatsapp_standalone.echoes import MAPS_BASE_URL
 
 CRM_GET_MESSAGES_METHOD = "crm.api.whatsapp.get_whatsapp_messages"
 MESSAGE_DOCTYPE = "WhatsApp Message"
@@ -37,6 +40,10 @@ _FORMATTER_ENTITIES = (
 	(".", "&#46;"),
 )
 
+_LOCATION_URL_RE = re.compile(
+	rf"(?<!\S)({re.escape(MAPS_BASE_URL)}-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?)(?!\S)"
+)
+
 
 @frappe.whitelist()
 def get_whatsapp_messages(reference_doctype: str, reference_name: str) -> list:
@@ -48,6 +55,7 @@ def get_whatsapp_messages(reference_doctype: str, reference_name: str) -> list:
 	try:
 		perm_cache: dict[tuple[str, str], bool] = {}
 		_decorate_template_media(messages)
+		_decorate_location_links(messages)
 		_decorate_failure_reasons(messages)
 		_apply_cross_record_reactions(messages, perm_cache)
 		_apply_cross_record_replies(messages, perm_cache)
@@ -171,6 +179,27 @@ def _encode_for_whatsapp_formatter(text: str) -> str:
 	for char, entity in _FORMATTER_ENTITIES:
 		text = text.replace(char, entity)
 	return text
+
+
+def _decorate_location_links(messages: list[dict]) -> None:
+	"""Turn standalone Google Maps coordinate URLs in non-template text messages into links."""
+	for msg in messages:
+		if (
+			not isinstance(msg, dict)
+			or msg.get("message_type") == TEMPLATE_MESSAGE_TYPE
+			or msg.get("content_type") != "text"
+		):
+			continue
+		body = msg.get("message")
+		if not isinstance(body, str) or MAPS_BASE_URL not in body:
+			continue
+		msg["message"] = _LOCATION_URL_RE.sub(
+			lambda m: (
+				f'<a href="{m.group(1)}" rel="noopener noreferrer" '
+				f'style="text-decoration:underline">{m.group(1)}</a>'
+			),
+			body,
+		)
 
 
 def _decorate_failure_reasons(messages: list[dict]) -> None:

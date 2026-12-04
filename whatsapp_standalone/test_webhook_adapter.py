@@ -6,6 +6,8 @@ import types
 import unittest
 from unittest.mock import MagicMock, patch
 
+import frappe
+
 # Stub frappe_whatsapp.utils.webhook before importing webhook_adapter so tests run without a site.
 _frappe_whatsapp_mod = types.ModuleType("frappe_whatsapp")
 _frappe_whatsapp_utils = types.ModuleType("frappe_whatsapp.utils")
@@ -20,8 +22,8 @@ sys.modules.setdefault("frappe_whatsapp.utils", _frappe_whatsapp_utils)
 sys.modules.setdefault("frappe_whatsapp.utils.webhook", _frappe_whatsapp_webhook)
 
 from whatsapp_standalone.activity_timeline import _build_row
+from whatsapp_standalone.echoes import MAPS_BASE_URL
 from whatsapp_standalone.webhook_adapter import (
-	MAPS_BASE_URL,
 	normalise_message,
 	split_payload,
 	webhook,
@@ -130,12 +132,28 @@ class TestNormaliseMessage(unittest.TestCase):
 		self.assertIn("removed a reaction", row["data"])
 
 	def test_unsupported_and_unknown_types_become_text_placeholder_with_type(self):
-		for msg_type in ("unsupported", "sticker", "ephemeral_future_type"):
+		for msg_type in ("unsupported", "ephemeral_future_type"):
 			with self.subTest(msg_type=msg_type):
 				msg = {"from": CUSTOMER, "id": f"wamid.{msg_type}", "type": msg_type, msg_type: {}}
 				out = normalise_message(msg)
 				self.assertEqual(out["type"], "text")
 				self.assertIn(msg_type, out["text"]["body"])
+
+	def test_sticker_becomes_an_image_so_upstream_downloads_it(self):
+		sticker = {"id": "media-st", "mime_type": "image/webp", "animated": False}
+		msg = {"from": CUSTOMER, "id": "wamid.S1", "type": "sticker", "sticker": sticker}
+
+		out = normalise_message(msg)
+
+		self.assertEqual(out["type"], "image")
+		self.assertEqual(out["image"], sticker)
+		self.assertEqual(msg["type"], "sticker")
+
+	def test_sticker_without_a_media_id_becomes_the_placeholder(self):
+		for sticker in (None, {}, "bad", {"mime_type": "image/webp"}):
+			with self.subTest(sticker=sticker):
+				out = normalise_message({"from": CUSTOMER, "id": "wamid.S2", "type": "sticker", "sticker": sticker})
+				self.assertEqual(out["text"]["body"], "[Unsupported message type: sticker]")
 
 	def test_message_without_from_uses_from_user_id(self):
 		msg = {
@@ -194,6 +212,7 @@ class TestWebhook(unittest.TestCase):
 		self.addCleanup(patcher.stop)
 
 		self.frappe.request.method = "POST"
+		self.frappe._dict = frappe._dict
 		self.frappe.db.exists.return_value = None
 		self.frappe.get_traceback.return_value = "traceback"
 		self.frappe.get_doc.side_effect = lambda values: MagicMock(values=values)
@@ -251,6 +270,19 @@ class TestWebhook(unittest.TestCase):
 
 		self.assertEqual(_frappe_whatsapp_webhook.post.call_count, 4)
 		self.assertEqual(posted_ids, ["wamid.1", "wamid.2", "wamid.3", "wamid.4"])
+
+	def test_upstream_sees_a_frappe_dict_form_dict_so_media_files_can_be_saved(self):
+		# frappe's `File.validate` reads `frappe.form_dict.file_size`; a plain dict raises AttributeError.
+		self.frappe.local.form_dict = _make_payload(
+			[_messages_change(messages=[{"from": CUSTOMER, "id": "wamid.V1", "type": "video", "video": {"id": "m1"}}])]
+		)
+		seen = []
+		_frappe_whatsapp_webhook.post.side_effect = lambda: seen.append(self.frappe.local.form_dict)
+
+		webhook()
+
+		self.assertIsInstance(seen[0], frappe._dict)
+		self.assertIsNone(seen[0].file_size)
 
 	def test_failure_in_item_1_is_logged_and_item_2_is_still_saved(self):
 		self.frappe.local.form_dict = _make_payload(

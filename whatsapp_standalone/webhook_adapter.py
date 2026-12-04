@@ -17,7 +17,7 @@ import frappe
 from frappe_whatsapp.utils import webhook as upstream_webhook
 
 from whatsapp_standalone.delivery_errors import record_status_error
-from whatsapp_standalone.echoes import format_contacts
+from whatsapp_standalone.echoes import format_contacts, format_location
 
 SAVE_POINT = "whatsapp_webhook_item"
 MESSAGE_DOCTYPE = "WhatsApp Message"
@@ -37,7 +37,6 @@ PASSTHROUGH_MESSAGE_TYPES = frozenset(
 		"button",
 	}
 )
-MAPS_BASE_URL = "https://maps.google.com/?q="
 ERROR_TITLE = "WhatsApp webhook item failed"
 
 
@@ -95,7 +94,10 @@ def normalise_message(message: dict) -> dict:
 		msg["text"] = {"body": format_contacts(msg.get("contacts"))}
 	elif msg_type == "location":
 		msg["type"] = "text"
-		msg["text"] = {"body": _format_location(msg.get("location"))}
+		msg["text"] = {"body": format_location(msg.get("location"))}
+	elif msg_type == "sticker" and isinstance(msg.get("sticker"), dict) and msg["sticker"].get("id"):
+		msg["type"] = "image"
+		msg["image"] = dict(msg["sticker"])
 	elif msg_type not in PASSTHROUGH_MESSAGE_TYPES:
 		msg["type"] = "text"
 		msg["text"] = {"body": f"[Unsupported message type: {msg_type or 'unknown'}]"}
@@ -163,7 +165,8 @@ def _process_item(item: dict) -> None:
 
 	frappe.db.savepoint(SAVE_POINT)
 	try:
-		frappe.local.form_dict = item
+		# Frappe's File.validate reads frappe.form_dict.file_size, which fails on a plain dict.
+		frappe.local.form_dict = frappe._dict(item)
 		upstream_webhook.post()
 		if status_payload:
 			record_status_error(status_payload)
@@ -190,17 +193,3 @@ def _log_payload(data) -> None:
 			"meta_data": json.dumps(data, default=str),
 		}
 	).insert(ignore_permissions=True)
-
-
-def _format_location(location) -> str:
-	"""Format a Meta `location` object into readable plain text with a map link."""
-	if not isinstance(location, dict):
-		return "Shared location"
-
-	parts = [p for p in (location.get("name"), location.get("address")) if p]
-	lat = location.get("latitude")
-	lng = location.get("longitude")
-	if lat is not None and lng is not None:
-		parts.append(f"{MAPS_BASE_URL}{lat},{lng}")
-
-	return "\n".join(parts) if parts else "Shared location"

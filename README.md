@@ -36,7 +36,13 @@ mit
 
 **WhatsApp tab right after Activity on Leads and Deals**
 
-By default Frappe CRM places the `WhatsApp` tab near the end of the Lead and Deal tab bar. This app injects a lightweight stylesheet (`whatsapp_standalone/public/css/crm_whatsapp_tab.css`) into `/crm` HTML responses via an `after_request` hook (`whatsapp_standalone/crm_ui.py`) so `WhatsApp` appears immediately after `Activity` on both Leads and Deals (desktop and mobile), and keeps bullet list markers (`li`) inside WhatsApp message bubbles (`list-style-position: inside`), without modifying upstream `crm`. The stylesheet address ends with a version taken from the file content (`?v=...`), because browsers keep site assets for one year. A changed stylesheet gets a new address after a deploy.
+By default Frappe CRM places the `WhatsApp` tab near the end of the Lead and Deal tab bar. This app injects a lightweight stylesheet (`whatsapp_standalone/public/css/crm_whatsapp_tab.css`) and browser script (`whatsapp_standalone/public/js/crm_whatsapp_chat.js`) into `/crm` HTML responses via an `after_request` hook (`whatsapp_standalone/crm_ui.py`, `inject_crm_assets`) so `WhatsApp` appears immediately after `Activity` on both Leads and Deals (desktop and mobile), and keeps bullet list markers (`li`) inside WhatsApp message bubbles (`list-style-position: inside`), without modifying upstream `crm`. Both asset addresses end with a version taken from the file content (`?v=...`), because browsers keep site assets for one year. A changed asset gets a new address after a deploy.
+
+The injected script (`crm_whatsapp_chat.js`) also fixes three WhatsApp chat UX issues in CRM (and depends on CRM's current markup, such as the message box placeholder, `.activity` rows, `[role="menuitem"]`, and `.grid-cols-12 button[title]`):
+
+- Pressing `Enter` (without `Shift` or IME composition) in the WhatsApp message box prevents inserting a newline while keeping focus, and blocks sending when the trimmed message is blank.
+- When CRM's timeline is sorted newest-first, scrolling the first `.activity` row into view is redirected to the last sibling `.activity` row so the latest WhatsApp message is shown.
+- Choosing `Reply` from a message menu or picking an emoji from the emoji picker refocuses the WhatsApp message box after a short delay.
 
 **Messages sent from the WhatsApp Business mobile app (Coexistence)**
 
@@ -45,7 +51,7 @@ In Coexistence mode Meta reports each message typed in the Business app as an `s
 This app saves each echo as an outgoing `WhatsApp Message` (`whatsapp_standalone/echoes.py`, an `after_insert` hook on `WhatsApp Notification Log`). The message is not sent to Meta again. A one-time patch saves the echoes that are already in the log.
 
 - Requirement: the Meta app must be subscribed to the `smb_message_echoes` webhook field.
-- Supported: text messages, reactions (including removed reactions), replies (`context.id`), contacts, and media (`image`, `video`, `audio`, `document` downloaded from Graph API with MIME parameters stripped for file extensions; failed downloads still save the message row). Invalid or out-of-range echo timestamps keep the default `creation`, and changes with `"value": null` are ignored.
+- Supported: text messages, reactions (including removed reactions), replies (`context.id`), contacts, locations (formatted with a Google Maps link), stickers (saved as `image`), and media (`image`, `video`, `audio`, `document`, `sticker` downloaded from Graph API with MIME parameters stripped for file extensions; failed downloads still save the message row). Invalid or out-of-range echo timestamps keep the default `creation`, and changes with `"value": null` are ignored.
 - Not supported yet: the `history` sync of older chats.
 
 **Leads from incoming messages**
@@ -101,7 +107,7 @@ Remove the email module and its hook if CRM links shared-mailbox mail to leads b
 Overrides `frappe_whatsapp.utils.webhook.webhook` via `override_whitelisted_methods` (`allow_guest=True`) to harden Meta webhook ingestion:
 
 - Splits multi-entry, multi-change, and multi-message/status payloads into single-item payloads, running each through upstream `post()` inside a database savepoint so one bad item does not drop the rest. When an item fails and is rolled back, its payload is stored as a `WhatsApp Notification Log` (non-raising) and included in the Error Log message.
-- Normalises `contacts` and `location` messages into readable text, `unsupported` and unknown message types into `[Unsupported message type: ...]`, missing `from` into `from_user_id`, and removed `reaction` events (missing `emoji`) into an empty emoji so `WhatsApp Message` and Activity rows record the removal.
+- Normalises `contacts` and `location` messages into readable text, `sticker` messages with an `id` into `image` (so upstream downloads and CRM renders them), `unsupported` and unknown message types (including `sticker` without an `id`) into `[Unsupported message type: ...]`, missing `from` into `from_user_id`, and removed `reaction` events (missing `emoji`) into an empty emoji so `WhatsApp Message` and Activity rows record the removal.
 - Skips retried messages whose `message_id` is already saved, and logs status callbacks for unknown `message_id`s without raising.
 - Logs malformed or empty payloads to `WhatsApp Notification Log` and returns 200.
 
@@ -118,6 +124,7 @@ Overrides `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_met
 
 - Runs CRM's original `get_whatsapp_messages` first so CRM's permission checks apply unchanged.
 - Prepends image, video, or document links above template bodies, escaping HTML and entity-encoding characters read by CRM's `formatWhatsAppMessage`.
+- Turns standalone `https://maps.google.com/?q=<lat>,<lng>` links in non-template text messages into clickable underlined `<a>` links in the CRM chat.
 - Resolves cross-record reactions (latest wins, empty removes) and reply quotes when the customer phone number matches and the current user has read permission on the row's reference document (unlinked rows allowed; deleted reference documents hide only that row and permission checks pass `print_logs=False` so `message_log` is untouched). Cross-record template quotes render `WhatsApp Templates.template` with `template_parameters`, `reply_message` is always a string (`[<content_type>]` or `""` when empty), and `reply_to` falls back to the replying message's `name` when the target is not in the returned list.
 - Converts `None` to `""` for `message`, `reply_message` on reply rows, and `template` on `Template` rows (without adding absent keys), even if other decorations fail.
 - Publishes the `whatsapp_message` realtime event with `after_commit=True` so CRM reloads after the transaction commits.
@@ -132,10 +139,14 @@ Overrides `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_met
 
 - Registers `ensure_whatsapp_message_indexes` on `after_sync` (runs after `sync_fixtures` on fresh install) and `after_migrate` (runs after `sync_fixtures` on site migrate) to idempotently create indexes on `WhatsApp Message` for `message_id`, `reply_to_message_id`, `(type, failure_code, failed_at)`, and `(type, creation)`, skipping any index whose columns are not yet present.
 
+**Media file names (`whatsapp_standalone/media_files.py`)**
+
+- Extends `File` via `extend_doctype_class` (`WhatsAppMediaFileMixin`) to strip trailing `; codecs=...` MIME parameters following a file extension from `file_name` in `before_insert` when `attached_to_doctype == "WhatsApp Message"`, so voice notes like `.ogg; codecs=opus` are saved as `.ogg` and served with the right `Content-Type`.
+
 ### Tests
 
 The tests use stub modules, so no site is needed. Run them from the bench directory (the folder that holds `apps/` and `env/`):
 
 ```bash
-env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params whatsapp_standalone.test_chat_view whatsapp_standalone.test_delivery_errors whatsapp_standalone.test_indexes
+env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params whatsapp_standalone.test_chat_view whatsapp_standalone.test_delivery_errors whatsapp_standalone.test_indexes whatsapp_standalone.test_media_files
 ```

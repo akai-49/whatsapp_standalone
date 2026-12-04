@@ -104,7 +104,7 @@ class TestHooks(unittest.TestCase):
 
 	def test_crm_tab_order_after_request_is_registered_and_importable(self):
 		handlers = hooks.after_request
-		self.assertEqual(handlers, ["whatsapp_standalone.crm_ui.inject_crm_tab_order_css"])
+		self.assertEqual(handlers, ["whatsapp_standalone.crm_ui.inject_crm_assets"])
 
 		module_name, function_name = handlers[0].rsplit(".", 1)
 		self.assertTrue(callable(getattr(importlib.import_module(module_name), function_name)))
