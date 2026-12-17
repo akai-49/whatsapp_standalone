@@ -92,6 +92,48 @@ class TestBuildTemplateArchive(unittest.TestCase):
 		self.assertEqual(snapshot["buttons"][0]["button_label"], "Shop Now")
 
 
+class TestGetMessageTemplateField(unittest.TestCase):
+	"""Tests for `get_message_template_field`."""
+
+	def setUp(self):
+		patcher = patch("whatsapp_standalone.template_archive.frappe")
+		self.frappe = patcher.start()
+		self.addCleanup(patcher.stop)
+
+	def test_returns_live_template_field_first(self):
+		from whatsapp_standalone.template_archive import get_message_template_field
+
+		self.frappe.db.get_value.return_value = "MARKETING"
+		msg = {"template": "promo_offer-en", "template_archive": "ARCH-1"}
+
+		value = get_message_template_field(msg, "category")
+
+		self.assertEqual(value, "MARKETING")
+		self.frappe.db.get_value.assert_called_once_with("WhatsApp Templates", "promo_offer-en", "category")
+
+	def test_falls_back_to_archive_snapshot_when_template_empty_or_missing(self):
+		from whatsapp_standalone.template_archive import get_message_template_field
+
+		self.frappe.db.get_value.return_value = json.dumps({"category": "UTILITY", "header_type": "DOCUMENT"})
+		msg = {"template": None, "template_archive": "ARCH-1"}
+
+		self.assertEqual(get_message_template_field(msg, "category"), "UTILITY")
+		self.assertEqual(get_message_template_field(msg, "header_type"), "DOCUMENT")
+
+	def test_returns_none_when_neither_link_exists_or_json_is_invalid(self):
+		from whatsapp_standalone.template_archive import get_message_template_field
+
+		self.assertIsNone(get_message_template_field({"template": None, "template_archive": None}, "category"))
+		self.frappe.db.get_value.assert_not_called()
+
+		for bad_snapshot in (None, "", "{bad json", "[1, 2, 3]"):
+			with self.subTest(bad_snapshot=bad_snapshot):
+				self.frappe.db.get_value.return_value = bad_snapshot
+				self.assertIsNone(
+					get_message_template_field({"template": None, "template_archive": "ARCH-BAD"}, "category")
+				)
+
+
 class TestArchiveDoctypeAndFixture(unittest.TestCase):
 	"""Tests for the `WhatsApp Template Archive` DocType schema and `template_archive` fixture."""
 

@@ -17,6 +17,12 @@ import frappe
 import frappe.permissions
 
 from whatsapp_standalone.echoes import MAPS_BASE_URL
+from whatsapp_standalone.template_archive import (
+	ARCHIVE_DOCTYPE,
+	SNAPSHOT_FIELD,
+	get_message_template_field,
+	parse_archive_snapshot,
+)
 
 CRM_GET_MESSAGES_METHOD = "crm.api.whatsapp.get_whatsapp_messages"
 MESSAGE_DOCTYPE = "WhatsApp Message"
@@ -54,6 +60,7 @@ def get_whatsapp_messages(reference_doctype: str, reference_name: str) -> list:
 
 	try:
 		perm_cache: dict[tuple[str, str], bool] = {}
+		_restore_archived_templates(messages)
 		_decorate_template_media(messages)
 		_decorate_location_links(messages)
 		_decorate_failure_reasons(messages)
@@ -95,6 +102,71 @@ def publish_after_commit(doc, method=None) -> None:
 	)
 
 
+def _restore_archived_templates(messages: list[dict]) -> None:
+	"""Fill template text, header, and footer from `WhatsApp Template Archive` when `template` is empty.
+
+	Args:
+		messages: list of message dicts returned by CRM's `get_whatsapp_messages`.
+
+	Side effects:
+		Mutates archived Template message dicts in place (`template`, `template_name`,
+		`header`, `footer`, and `template_archive`). Leaves fields empty on missing or bad JSON.
+	"""
+	candidates = [
+		msg
+		for msg in messages
+		if isinstance(msg, dict)
+		and msg.get("message_type") == TEMPLATE_MESSAGE_TYPE
+		and not msg.get("template")
+		and msg.get("name")
+	]
+	if not candidates:
+		return
+
+	msg_rows = frappe.get_all(
+		MESSAGE_DOCTYPE,
+		filters={"name": ["in", [msg["name"] for msg in candidates]]},
+		fields=["name", "template_archive"],
+	)
+	archive_by_msg = {
+		row["name"]: row["template_archive"]
+		for row in msg_rows
+		if isinstance(row, dict) and row.get("name") and row.get("template_archive")
+	}
+	if not archive_by_msg:
+		return
+
+	archive_names = list(dict.fromkeys(archive_by_msg.values()))
+	archive_rows = frappe.get_all(
+		ARCHIVE_DOCTYPE,
+		filters={"name": ["in", archive_names]},
+		fields=["name", SNAPSHOT_FIELD],
+	)
+	snapshots_by_archive = {
+		row["name"]: parse_archive_snapshot(row.get(SNAPSHOT_FIELD))
+		for row in archive_rows
+		if isinstance(row, dict) and row.get("name")
+	}
+
+	for msg in candidates:
+		archive_name = archive_by_msg.get(msg["name"])
+		snapshot = snapshots_by_archive.get(archive_name) if archive_name else None
+		if not snapshot:
+			continue
+
+		msg["template_archive"] = archive_name
+		msg["template_name"] = snapshot.get("template_name") or ""
+		msg["template"] = _apply_template_parameters(
+			snapshot.get("template"),
+			msg.get("template_parameters"),
+		)
+		msg["header"] = _apply_template_parameters(
+			snapshot.get("header"),
+			msg.get("template_header_parameters"),
+		)
+		msg["footer"] = snapshot.get("footer") or ""
+
+
 def _decorate_template_media(messages: list[dict]) -> None:
 	"""Prepend template header media HTML above `message['template']` when `attach` is set."""
 	for msg in messages:
@@ -121,6 +193,14 @@ def _resolve_template_media_type(msg: dict) -> str:
 	content_type = (msg.get("content_type") or "").lower()
 	if content_type in MEDIA_CONTENT_TYPES:
 		return content_type
+
+	if msg.get("template_archive"):
+		header_type = get_message_template_field(
+			{"template_archive": msg["template_archive"]},
+			"header_type",
+		)
+		if header_type:
+			return header_type.lower()
 
 	template_name = msg.get("template_name")
 	if template_name:
@@ -265,24 +345,26 @@ def _parse_template_parameters(text: str, parameters: list) -> str:
 	return text
 
 
-def _render_template_quote(target: dict) -> str:
-	"""Render a Template message body with its parameters; never return the template record name."""
-	template_name = target.get("template")
-	if not template_name:
+def _apply_template_parameters(text: str | None, raw_params) -> str:
+	"""Substitute JSON-encoded or list `raw_params` into `text`, returning `""` when `text` is empty."""
+	if not text:
 		return ""
-	template_body = frappe.db.get_value(TEMPLATE_DOCTYPE, template_name, "template")
-	if not template_body:
-		return ""
-
-	raw_params = target.get("template_parameters")
 	if raw_params:
 		try:
 			params = json.loads(raw_params) if isinstance(raw_params, str) else raw_params
 			if isinstance(params, list):
-				return _parse_template_parameters(template_body, params)
+				return _parse_template_parameters(text, params)
 		except (TypeError, ValueError):
 			pass
-	return template_body
+	return text
+
+
+def _render_template_quote(target: dict) -> str:
+	"""Render a Template message body with its parameters; never return the template record name."""
+	template_body = get_message_template_field(target, "template")
+	if not template_body:
+		return ""
+	return _apply_template_parameters(template_body, target.get("template_parameters"))
 
 
 def _resolve_reply_quote(target: dict) -> str:
@@ -378,6 +460,7 @@ def _apply_cross_record_replies(
 			"message",
 			"message_type",
 			"template",
+			"template_archive",
 			"template_parameters",
 			"profile_name",
 			"reference_doctype",

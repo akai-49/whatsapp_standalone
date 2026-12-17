@@ -1,5 +1,6 @@
 """Tests for the CRM WhatsApp chat view decoration and after-commit realtime event."""
 
+import json
 import types
 import unittest
 from unittest.mock import create_autospec, MagicMock, patch
@@ -48,6 +49,9 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		patcher = patch("whatsapp_standalone.chat_view.frappe")
 		self.frappe = patcher.start()
 		self.addCleanup(patcher.stop)
+		archive_patcher = patch("whatsapp_standalone.template_archive.frappe", new=self.frappe)
+		archive_patcher.start()
+		self.addCleanup(archive_patcher.stop)
 
 		self.crm_messages = []
 		self.crm_fn = MagicMock(side_effect=lambda dt, dn: self.crm_messages)
@@ -683,12 +687,141 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		for call_args in self.frappe.permissions.has_permission.call_args_list:
 			self.assertIs(call_args.kwargs.get("print_logs"), False)
 
+	def test_archived_template_message_restores_body_header_footer_and_media(self):
+		archived_msg = make_msg(
+			name="MSG-ARCH",
+			message_type="Template",
+			content_type="text",
+			attach="/files/brochure.pdf",
+			template=None,
+			template_parameters='["Asha", "Walue"]',
+			template_header_parameters='["VIP"]',
+		)
+		self.crm_messages = [archived_msg]
+		snapshot = json.dumps(
+			{
+				"template_name": "welcome_brochure",
+				"template": "Hi {{1}}, welcome to {{2}}!",
+				"header": "Hello {{1}}",
+				"header_type": "DOCUMENT",
+				"footer": "Reply STOP to opt out",
+			}
+		)
+
+		def get_all_side_effect(doctype, **kwargs):
+			if doctype == "WhatsApp Message" and kwargs.get("fields") == ["name", "template_archive"]:
+				return [{"name": "MSG-ARCH", "template_archive": "ARCH-1"}]
+			if doctype == "WhatsApp Template Archive":
+				return [{"name": "ARCH-1", "snapshot": snapshot}]
+			return []
+
+		self.frappe.get_all.side_effect = get_all_side_effect
+		self.frappe.db.get_value.side_effect = lambda doctype, *args, **kwargs: (
+			snapshot if doctype == "WhatsApp Template Archive" else None
+		)
+
+		result = get_whatsapp_messages("CRM Lead", LEAD)
+
+		self.assertEqual(result[0]["template_name"], "welcome_brochure")
+		self.assertEqual(result[0]["header"], "Hello VIP")
+		self.assertEqual(result[0]["footer"], "Reply STOP to opt out")
+		self.assertIn("<a ", result[0]["template"])
+		self.assertTrue(result[0]["template"].endswith("Hi Asha, welcome to Walue!"))
+
+	def test_archived_template_with_bad_json_does_not_raise_and_leaves_fields_empty(self):
+		archived_msg = make_msg(
+			name="MSG-BAD-JSON",
+			message_type="Template",
+			template=None,
+		)
+		self.crm_messages = [archived_msg]
+
+		def get_all_side_effect(doctype, **kwargs):
+			if doctype == "WhatsApp Message" and kwargs.get("fields") == ["name", "template_archive"]:
+				return [{"name": "MSG-BAD-JSON", "template_archive": "ARCH-BAD"}]
+			if doctype == "WhatsApp Template Archive":
+				return [{"name": "ARCH-BAD", "snapshot": "{not-valid-json"}]
+			return []
+
+		self.frappe.get_all.side_effect = get_all_side_effect
+
+		result = get_whatsapp_messages("CRM Lead", LEAD)
+
+		self.frappe.log_error.assert_not_called()
+		self.assertEqual(result[0]["template"], "")
+
+	def test_cross_record_reply_to_archived_template_renders_quote_and_missing_returns_empty(self):
+		reply_archived = make_msg(
+			name="MSG-R-ARCH",
+			message_id="wamid.RA1",
+			type="Incoming",
+			**{"from": CUSTOMER, "to": None, "is_reply": 1, "reply_to_message_id": "wamid.ARCH"},
+		)
+		reply_neither = make_msg(
+			name="MSG-R-NONE",
+			message_id="wamid.RN1",
+			type="Incoming",
+			**{"from": CUSTOMER, "to": None, "is_reply": 1, "reply_to_message_id": "wamid.NONE"},
+		)
+		self.crm_messages = [reply_archived, reply_neither]
+		self.frappe.get_all.side_effect = [
+			[],  # reactions
+			[
+				{
+					"name": "MSG-ARCH-TARGET",
+					"message_id": "wamid.ARCH",
+					"type": "Outgoing",
+					"to": CUSTOMER,
+					"from": None,
+					"content_type": "text",
+					"message": "Template message",
+					"message_type": "Template",
+					"template": None,
+					"template_archive": "ARCH-QUOTE",
+					"template_parameters": '["Asha", "Walue"]',
+					"profile_name": None,
+					"reference_doctype": "CRM Lead",
+					"reference_name": LEAD,
+				},
+				{
+					"name": "MSG-NONE-TARGET",
+					"message_id": "wamid.NONE",
+					"type": "Outgoing",
+					"to": CUSTOMER,
+					"from": None,
+					"content_type": "text",
+					"message": None,
+					"message_type": "Template",
+					"template": None,
+					"template_archive": None,
+					"template_parameters": None,
+					"profile_name": None,
+					"reference_doctype": "CRM Lead",
+					"reference_name": LEAD,
+				},
+			],
+		]
+
+		snapshot = json.dumps({"template": "Hi {{1}}, welcome to {{2}}!"})
+		self.frappe.db.get_value.side_effect = lambda doctype, name, fieldname, as_dict=False: (
+			snapshot if doctype == "WhatsApp Template Archive" and name == "ARCH-QUOTE" else None
+		)
+
+		result = get_whatsapp_messages("CRM Lead", LEAD)
+
+		self.assertEqual(result[0]["reply_message"], "Hi Asha, welcome to Walue!")
+		self.assertEqual(result[1]["reply_message"], "")
+		self.frappe.log_error.assert_not_called()
+
 
 class TestMapLinks(unittest.TestCase):
 	def setUp(self):
 		patcher = patch("whatsapp_standalone.chat_view.frappe")
 		self.frappe = patcher.start()
 		self.addCleanup(patcher.stop)
+		archive_patcher = patch("whatsapp_standalone.template_archive.frappe", new=self.frappe)
+		archive_patcher.start()
+		self.addCleanup(archive_patcher.stop)
 		self.frappe.db.get_value.return_value = None
 		self.frappe.get_all.return_value = []
 

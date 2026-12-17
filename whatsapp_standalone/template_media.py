@@ -13,6 +13,7 @@ from urllib.parse import quote, unquote, urlparse
 import frappe
 
 from whatsapp_standalone.delivery_errors import check_marketing_resend_allowed
+from whatsapp_standalone.template_archive import get_message_template_field
 from whatsapp_standalone.template_params import populate_template_params
 
 OUTGOING_TYPE = "Outgoing"
@@ -89,10 +90,14 @@ def _attachment_candidates(attach: str | None) -> list[str]:
 
 def _apply_header_media_fixes(doc, data: dict) -> None:
 	"""Fix DOCUMENT header `filename` and add missing VIDEO header before `notify()`."""
-	if not isinstance(data, dict) or data.get("type") != TEMPLATE_PAYLOAD_TYPE or not doc.get("template"):
+	if (
+		not isinstance(data, dict)
+		or data.get("type") != TEMPLATE_PAYLOAD_TYPE
+		or not (doc.get("template") or doc.get("template_archive"))
+	):
 		return
 
-	header_type = frappe.db.get_value("WhatsApp Templates", doc.get("template"), "header_type")
+	header_type = get_message_template_field(doc, "header_type")
 	header_type = (header_type or "").upper()
 	if header_type not in ("DOCUMENT", "VIDEO"):
 		return
