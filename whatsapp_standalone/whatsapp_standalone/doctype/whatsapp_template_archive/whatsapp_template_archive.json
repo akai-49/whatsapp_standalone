@@ -60,9 +60,8 @@
   },
   {
    "fieldname": "whatsapp_account",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "label": "WhatsApp Account",
-   "options": "WhatsApp Account",
    "read_only": 1
   },
   {
@@ -74,9 +73,8 @@
   },
   {
    "fieldname": "deleted_by",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "label": "Deleted By",
-   "options": "User",
    "read_only": 1
   },
   {

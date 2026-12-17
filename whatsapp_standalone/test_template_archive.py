@@ -154,9 +154,9 @@ class TestArchiveDoctypeAndFixture(unittest.TestCase):
 			"category": "Data",
 			"status": "Data",
 			"meta_template_id": "Data",
-			"whatsapp_account": "Link",
+			"whatsapp_account": "Data",
 			"deleted_on": "Datetime",
-			"deleted_by": "Link",
+			"deleted_by": "Data",
 			"snapshot": "JSON",
 		}
 		fields_by_name = {field["fieldname"]: field for field in schema["fields"]}
@@ -165,8 +165,8 @@ class TestArchiveDoctypeAndFixture(unittest.TestCase):
 			self.assertEqual(fields_by_name[fieldname]["fieldtype"], fieldtype)
 			self.assertEqual(fields_by_name[fieldname].get("read_only"), 1)
 
-		self.assertEqual(fields_by_name["whatsapp_account"]["options"], "WhatsApp Account")
-		self.assertEqual(fields_by_name["deleted_by"]["options"], "User")
+		for fieldname in ("whatsapp_account", "deleted_by"):
+			self.assertNotIn("options", fields_by_name[fieldname])
 
 		perms = schema["permissions"]
 		self.assertEqual(len(perms), 1)

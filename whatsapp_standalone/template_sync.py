@@ -4,7 +4,7 @@ from urllib.parse import urlencode, urlsplit
 
 import frappe
 from frappe.integrations.utils import make_request
-from frappe.model.delete_doc import get_linked_docs
+from frappe.model.delete_doc import get_dynamic_linked_docs, get_linked_docs
 
 from whatsapp_standalone.template_archive import build_template_archive
 
@@ -51,7 +51,7 @@ class WhatsAppTemplatesDeletionMixin:
 
 
 def _get_blocking_links(template_doc) -> list[dict]:
-	"""Return static links pointing to `template_doc` from doctypes other than `WhatsApp Message`.
+	"""Return static and dynamic links pointing to `template_doc` from doctypes other than `WhatsApp Message`.
 
 	Args:
 		template_doc: the `WhatsApp Templates` document being deleted.
@@ -63,7 +63,10 @@ def _get_blocking_links(template_doc) -> list[dict]:
 	if not getattr(template_doc, "name", None):
 		return []
 
-	links = get_linked_docs(template_doc, method=DELETE_LINK_METHOD) or []
+	links = [
+		*(get_linked_docs(template_doc, method=DELETE_LINK_METHOD) or []),
+		*(get_dynamic_linked_docs(template_doc, method=DELETE_LINK_METHOD) or []),
+	]
 	return [link for link in links if link.get("reference_doctype") != MESSAGE_DOCTYPE]
 
 

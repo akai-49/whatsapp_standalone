@@ -194,8 +194,9 @@ def _resolve_template_media_type(msg: dict) -> str:
 	if content_type in MEDIA_CONTENT_TYPES:
 		return content_type
 
-	if msg.get("header_type"):
-		return msg["header_type"].lower()
+	archived_header_type = msg.get("header_type")
+	if isinstance(archived_header_type, str) and archived_header_type:
+		return archived_header_type.lower()
 
 	template_name = msg.get("template_name")
 	if template_name:
@@ -342,7 +343,7 @@ def _parse_template_parameters(text: str, parameters: list) -> str:
 
 def _apply_template_parameters(text: str | None, raw_params) -> str:
 	"""Substitute JSON-encoded or list `raw_params` into `text`, returning `""` when `text` is empty."""
-	if not text:
+	if not text or not isinstance(text, str):
 		return ""
 	if raw_params:
 		try:

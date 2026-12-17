@@ -750,6 +750,31 @@ class TestGetWhatsappMessages(unittest.TestCase):
 		self.frappe.log_error.assert_not_called()
 		self.assertEqual(result[0]["template"], "")
 
+	def test_archived_template_with_non_string_snapshot_values_does_not_abort_decoration(self):
+		archived_msg = make_msg(
+			name="MSG-NON-STR",
+			message_type="Template",
+			template=None,
+			attach="https://files.example/x.pdf",
+		)
+		self.crm_messages = [archived_msg]
+		snapshot = json.dumps({"template": 123, "header": ["x"], "header_type": 5, "footer": None})
+
+		def get_all_side_effect(doctype, **kwargs):
+			if doctype == "WhatsApp Message" and kwargs.get("fields") == ["name", "template_archive"]:
+				return [{"name": "MSG-NON-STR", "template_archive": "ARCH-NS"}]
+			if doctype == "WhatsApp Template Archive":
+				return [{"name": "ARCH-NS", "snapshot": snapshot}]
+			return []
+
+		self.frappe.get_all.side_effect = get_all_side_effect
+
+		result = get_whatsapp_messages("CRM Lead", LEAD)
+
+		self.frappe.log_error.assert_not_called()
+		self.assertEqual(result[0]["template"], "")
+		self.assertEqual(result[0]["header"], "")
+
 	def test_cross_record_reply_to_archived_template_renders_quote_and_missing_returns_empty(self):
 		reply_archived = make_msg(
 			name="MSG-R-ARCH",

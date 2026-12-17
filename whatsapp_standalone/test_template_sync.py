@@ -27,6 +27,21 @@ class FakeTemplateDocument:
 		getattr(self, fieldname).append(SimpleNamespace(**value))
 
 
+class FieldStub:
+	"""Query-builder column stand-in: `column == value` returns a comparable predicate tuple."""
+
+	def __init__(self, name):
+		self.name = name
+
+	def __eq__(self, other):
+		if isinstance(other, FieldStub):
+			return self is other
+		return ("eq", self.name, other)
+
+	def __hash__(self):
+		return hash(self.name)
+
+
 class FakeLinkExistsError(Exception):
 	"""Stand-in for Frappe's LinkExistsError."""
 
@@ -42,6 +57,11 @@ class TestTemplateDeletion(unittest.TestCase):
 		linked_patcher = patch("whatsapp_standalone.template_sync.get_linked_docs", return_value=[])
 		self.get_linked_docs = linked_patcher.start()
 		self.addCleanup(linked_patcher.stop)
+		dynamic_patcher = patch(
+			"whatsapp_standalone.template_sync.get_dynamic_linked_docs", create=True, return_value=[]
+		)
+		self.get_dynamic_linked_docs = dynamic_patcher.start()
+		self.addCleanup(dynamic_patcher.stop)
 		self.frappe.db.exists.return_value = None
 		self.account = SimpleNamespace(
 			url="https://graph.facebook.com",
@@ -174,6 +194,11 @@ class TestTemplateArchiveOnDelete(unittest.TestCase):
 		linked_patcher = patch("whatsapp_standalone.template_sync.get_linked_docs", create=True, return_value=[])
 		self.get_linked_docs = linked_patcher.start()
 		self.addCleanup(linked_patcher.stop)
+		dynamic_patcher = patch(
+			"whatsapp_standalone.template_sync.get_dynamic_linked_docs", create=True, return_value=[]
+		)
+		self.get_dynamic_linked_docs = dynamic_patcher.start()
+		self.addCleanup(dynamic_patcher.stop)
 
 		self.frappe.LinkExistsError = FakeLinkExistsError
 		self.frappe.utils.now_datetime.return_value = datetime(2026, 12, 18, 12, 0, 0)
@@ -203,8 +228,8 @@ class TestTemplateArchiveOnDelete(unittest.TestCase):
 		self.doc.as_dict = lambda: dict(doc_data)
 
 		self.table = SimpleNamespace(
-			template="COL_TEMPLATE",
-			template_archive="COL_TEMPLATE_ARCHIVE",
+			template=FieldStub("template"),
+			template_archive=FieldStub("template_archive"),
 		)
 		self.frappe.qb.DocType.return_value = self.table
 		self.update_chain = MagicMock()
@@ -237,7 +262,7 @@ class TestTemplateArchiveOnDelete(unittest.TestCase):
 				call(self.table.template_archive, "ARCH-001"),
 			],
 		)
-		self.update_chain.where.assert_called_once()
+		self.update_chain.where.assert_called_once_with(("eq", "template", self.doc.name))
 		self.update_chain.run.assert_called_once()
 
 	def test_no_messages_creates_no_archive(self):
@@ -267,6 +292,22 @@ class TestTemplateArchiveOnDelete(unittest.TestCase):
 		self.assertEqual(self.frappe.throw.call_args.kwargs.get("exc"), FakeLinkExistsError)
 		self.make_request.assert_not_called()
 		self.frappe.get_doc.assert_not_called()
+		self.frappe.qb.update.assert_not_called()
+
+	def test_dynamic_link_blocks_before_any_meta_call(self):
+		self.get_dynamic_linked_docs.return_value = [
+			{"doc": self.doc.name, "reference_doctype": "ToDo", "reference_docname": "TODO-1"}
+		]
+		self.frappe.db.exists.return_value = "MSG-1"
+		self.frappe.throw.side_effect = lambda msg, exc=None, **kw: (_ for _ in ()).throw(
+			(exc or RuntimeError)(msg)
+		)
+
+		with self.assertRaises(FakeLinkExistsError) as ctx:
+			WhatsAppTemplatesDeletionMixin.on_trash(self.doc)
+
+		self.assertIn("TODO-1", str(ctx.exception))
+		self.make_request.assert_not_called()
 		self.frappe.qb.update.assert_not_called()
 
 	def test_meta_failure_leaves_messages_linked_and_no_archive(self):
@@ -360,6 +401,11 @@ class TestTemplateSync(unittest.TestCase):
 		linked_patcher = patch("whatsapp_standalone.template_sync.get_linked_docs", return_value=[])
 		self.get_linked_docs = linked_patcher.start()
 		self.addCleanup(linked_patcher.stop)
+		dynamic_patcher = patch(
+			"whatsapp_standalone.template_sync.get_dynamic_linked_docs", create=True, return_value=[]
+		)
+		self.get_dynamic_linked_docs = dynamic_patcher.start()
+		self.addCleanup(dynamic_patcher.stop)
 		self.frappe.db.exists.return_value = None
 		self.account = SimpleNamespace(
 			name="WABA Account",
