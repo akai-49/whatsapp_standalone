@@ -20,8 +20,10 @@ class WhatsAppTemplatesDeletionMixin:
 	"""Delete a Meta template before Frappe removes its local document."""
 
 	def on_trash(self):
-		"""Delete the template from Meta and keep the Frappe document on remote failure."""
+		"""Delete the template from Meta unless skipped or pending deletion, keeping the Frappe document on remote failure."""
 		if getattr(getattr(self, "flags", None), "skip_meta_template_delete", False):
+			return
+		if str(getattr(self, "status", None) or "").strip().upper() == PENDING_DELETION_STATUS:
 			return
 
 		account_name = getattr(self, "whatsapp_account", None)

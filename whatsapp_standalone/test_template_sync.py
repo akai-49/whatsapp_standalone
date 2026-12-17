@@ -62,6 +62,18 @@ class TestTemplateDeletion(unittest.TestCase):
 		self.assertIn("name=edu_school_brochure", args[1])
 		self.assertNotIn("hsm_id=", args[1])
 
+	def test_pending_deletion_skips_meta_request(self):
+		for status in ("PENDING_DELETION", "pending_deletion", " PENDING_DELETION "):
+			with self.subTest(status=status):
+				self.doc.status = status
+
+				WhatsAppTemplatesDeletionMixin.on_trash(self.doc)
+
+				self.make_request.assert_not_called()
+				self.frappe.get_doc.assert_not_called()
+				self.make_request.reset_mock()
+				self.frappe.get_doc.reset_mock()
+
 	def test_delete_success_false_surfaces_meta_error(self):
 		self.make_request.return_value = {
 			"success": False,
