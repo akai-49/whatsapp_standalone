@@ -208,6 +208,9 @@ extend_doctype_class = {
 	"WhatsApp Message": [
 		"whatsapp_standalone.template_media.WhatsAppMessageTemplateMediaMixin",
 	],
+	"WhatsApp Templates": [
+		"whatsapp_standalone.template_sync.WhatsAppTemplatesDeletionMixin",
+	],
 }
 
 # Overriding Methods
@@ -218,6 +221,7 @@ override_whitelisted_methods = {
 	"crm.api.activities.get_activities": "whatsapp_standalone.activity_timeline.get_activities",
 	"frappe_whatsapp.utils.webhook.webhook": "whatsapp_standalone.webhook_adapter.webhook",
 	"crm.api.whatsapp.get_whatsapp_messages": "whatsapp_standalone.chat_view.get_whatsapp_messages",
+	"frappe_whatsapp.frappe_whatsapp.doctype.whatsapp_templates.whatsapp_templates.fetch": "whatsapp_standalone.template_sync.fetch",
 }
 #
 # each overriding function accepts a `data` argument;
@@ -322,4 +326,3 @@ after_request = ["whatsapp_standalone.crm_ui.inject_crm_assets"]
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
-
