@@ -11,8 +11,6 @@ from datetime import UTC, datetime, timedelta
 
 import frappe
 
-from whatsapp_standalone.template_archive import get_message_template_field
-
 MARKETING_LIMIT_CODE = "131049"
 MARKETING_LIMIT_MESSAGE = (
 	"Not delivered: Meta limits marketing messages to this person. "
@@ -23,6 +21,7 @@ MARKETING_CATEGORY = "MARKETING"
 OUTGOING_TYPE = "Outgoing"
 INCOMING_TYPE = "Incoming"
 MESSAGE_DOCTYPE = "WhatsApp Message"
+TEMPLATE_DOCTYPE = "WhatsApp Templates"
 CLEARING_STATUSES = frozenset({"delivered", "read"})
 
 
@@ -86,13 +85,13 @@ def check_marketing_resend_allowed(doc) -> None:
 	"""Throw if sending a Marketing template to a number hit by `131049` within 24 hours."""
 	if (
 		doc.get("type") != OUTGOING_TYPE
-		or not (doc.get("template") or doc.get("template_archive"))
+		or not doc.get("template")
 		or not doc.get("to")
 		or doc.get("message_id")
 	):
 		return
 
-	category = get_message_template_field(doc, "category")
+	category = frappe.db.get_value(TEMPLATE_DOCTYPE, doc.get("template"), "category")
 	if (category or "").upper() != MARKETING_CATEGORY:
 		return
 

@@ -1,6 +1,5 @@
 """Tests for delivery failure tracking, chat view error display, and 131049 resend blocking."""
 
-import json
 import types
 import unittest
 from datetime import datetime, timedelta
@@ -46,9 +45,6 @@ class TestRecordStatusError(unittest.TestCase):
 		patcher = patch("whatsapp_standalone.delivery_errors.frappe")
 		self.frappe = patcher.start()
 		self.addCleanup(patcher.stop)
-		archive_patcher = patch("whatsapp_standalone.template_archive.frappe", new=self.frappe)
-		archive_patcher.start()
-		self.addCleanup(archive_patcher.stop)
 
 		self.frappe.db.get_value.return_value = "MSG-1"
 		self.frappe.utils.convert_utc_to_system_timezone.side_effect = lambda dt: dt
@@ -102,9 +98,6 @@ class TestCheckMarketingResendAllowed(unittest.TestCase):
 		patcher = patch("whatsapp_standalone.delivery_errors.frappe")
 		self.frappe = patcher.start()
 		self.addCleanup(patcher.stop)
-		archive_patcher = patch("whatsapp_standalone.template_archive.frappe", new=self.frappe)
-		archive_patcher.start()
-		self.addCleanup(archive_patcher.stop)
 
 		self.frappe.utils.now_datetime.return_value = NOW
 		self.frappe.throw.side_effect = RuntimeError(MARKETING_LIMIT_MESSAGE)
@@ -209,31 +202,6 @@ class TestCheckMarketingResendAllowed(unittest.TestCase):
 			check_marketing_resend_allowed(doc)
 
 		self.frappe.throw.assert_called_once_with(MARKETING_LIMIT_MESSAGE)
-
-	def test_archived_marketing_template_within_24h_of_131049_raises(self):
-		self.frappe.db.get_value.side_effect = lambda doctype, name, fieldname: (
-			json.dumps({"category": "MARKETING"})
-			if doctype == "WhatsApp Template Archive" and name == "ARCH-MKT"
-			else None
-		)
-		self.frappe.get_all.side_effect = [
-			[{"to": f"+{CUSTOMER}", "failed_at": NOW - timedelta(hours=2)}],
-			[],
-		]
-		doc = self._doc(template=None, template_archive="ARCH-MKT")
-
-		with self.assertRaises(RuntimeError):
-			check_marketing_resend_allowed(doc)
-
-		self.frappe.throw.assert_called_once_with(MARKETING_LIMIT_MESSAGE)
-
-	def test_message_with_neither_template_nor_archive_allowed_without_error(self):
-		doc = self._doc(template=None, template_archive=None)
-
-		check_marketing_resend_allowed(doc)
-
-		self.frappe.db.get_value.assert_not_called()
-		self.frappe.throw.assert_not_called()
 
 
 class TestMixinResendCheck(unittest.TestCase):

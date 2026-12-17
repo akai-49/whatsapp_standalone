@@ -110,7 +110,7 @@ def _restore_archived_templates(messages: list[dict]) -> None:
 
 	Side effects:
 		Mutates archived Template message dicts in place (`template`, `template_name`,
-		`header`, `footer`, and `template_archive`). Leaves fields empty on missing or bad JSON.
+		`header`, `footer`, and `header_type`). Leaves fields empty on missing or bad JSON.
 	"""
 	candidates = [
 		msg
@@ -154,7 +154,6 @@ def _restore_archived_templates(messages: list[dict]) -> None:
 		if not snapshot:
 			continue
 
-		msg["template_archive"] = archive_name
 		msg["template_name"] = snapshot.get("template_name") or ""
 		msg["template"] = _apply_template_parameters(
 			snapshot.get("template"),
@@ -165,6 +164,7 @@ def _restore_archived_templates(messages: list[dict]) -> None:
 			msg.get("template_header_parameters"),
 		)
 		msg["footer"] = snapshot.get("footer") or ""
+		msg["header_type"] = snapshot.get("header_type") or ""
 
 
 def _decorate_template_media(messages: list[dict]) -> None:
@@ -194,13 +194,8 @@ def _resolve_template_media_type(msg: dict) -> str:
 	if content_type in MEDIA_CONTENT_TYPES:
 		return content_type
 
-	if msg.get("template_archive"):
-		header_type = get_message_template_field(
-			{"template_archive": msg["template_archive"]},
-			"header_type",
-		)
-		if header_type:
-			return header_type.lower()
+	if msg.get("header_type"):
+		return msg["header_type"].lower()
 
 	template_name = msg.get("template_name")
 	if template_name:

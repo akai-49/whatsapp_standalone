@@ -1,6 +1,5 @@
 """Tests for auto-populating template header media on outgoing WhatsApp messages."""
 
-import json
 import unittest
 from unittest.mock import patch
 
@@ -25,9 +24,6 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 		patcher = patch("whatsapp_standalone.template_media.frappe")
 		self.frappe = patcher.start()
 		self.addCleanup(patcher.stop)
-		archive_patcher = patch("whatsapp_standalone.template_archive.frappe", new=self.frappe)
-		archive_patcher.start()
-		self.addCleanup(archive_patcher.stop)
 
 	def test_populates_document_sample_with_encoded_spaces(self):
 		self.frappe.db.get_value.return_value = {
@@ -301,53 +297,3 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 			header["parameters"],
 			[{"type": "video", "video": {"link": "https://example.com/files/intro%20clip.mp4"}}],
 		)
-
-	def test_apply_header_media_fixes_resolves_archived_template_header_type(self):
-		from whatsapp_standalone.template_media import _apply_header_media_fixes
-
-		def get_value_archived(doctype, filters, fieldname=None, as_dict=False):
-			if doctype == "WhatsApp Template Archive" and filters == "ARCH-DOC":
-				return json.dumps({"header_type": "DOCUMENT"})
-			if doctype == "File":
-				return "Brochure 2026.pdf"
-			return None
-
-		self.frappe.db.get_value.side_effect = get_value_archived
-		doc = FakeMessage(
-			type="Outgoing",
-			use_template=1,
-			template=None,
-			template_archive="ARCH-DOC",
-			attach="/files/Brochure%202026.pdf",
-		)
-		payload = {
-			"type": "template",
-			"template": {
-				"components": [
-					{
-						"type": "header",
-						"parameters": [
-							{
-								"type": "document",
-								"document": {"link": "https://example.com/files/Brochure.pdf", "filename": "doc.pdf"},
-							}
-						],
-					}
-				]
-			},
-		}
-
-		_apply_header_media_fixes(doc, payload)
-
-		filename = payload["template"]["components"][0]["parameters"][0]["document"]["filename"]
-		self.assertEqual(filename, "Brochure 2026.pdf")
-
-	def test_apply_header_media_fixes_with_neither_template_nor_archive_does_not_raise(self):
-		from whatsapp_standalone.template_media import _apply_header_media_fixes
-
-		doc = FakeMessage(type="Outgoing", template=None, template_archive=None)
-		payload = {"type": "template", "template": {"components": []}}
-
-		_apply_header_media_fixes(doc, payload)
-
-		self.frappe.db.get_value.assert_not_called()

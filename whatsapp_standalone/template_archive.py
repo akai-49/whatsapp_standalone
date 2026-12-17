@@ -19,15 +19,6 @@ def build_template_archive(template_doc) -> dict:
 		A dict ready to pass to `frappe.get_doc(...)` with metadata fields,
 		deletion timestamp/user, and JSON `snapshot`.
 	"""
-	raw_snapshot = (
-		template_doc.as_dict()
-		if callable(getattr(template_doc, "as_dict", None))
-		else {
-			key: value
-			for key, value in vars(template_doc).items()
-			if not key.startswith("_") and not callable(value)
-		}
-	)
 	return {
 		"doctype": ARCHIVE_DOCTYPE,
 		"template_name": getattr(template_doc, "template_name", None),
@@ -39,7 +30,7 @@ def build_template_archive(template_doc) -> dict:
 		"whatsapp_account": getattr(template_doc, "whatsapp_account", None),
 		"deleted_on": frappe.utils.now_datetime(),
 		"deleted_by": frappe.session.user,
-		"snapshot": json.dumps(raw_snapshot, default=str),
+		"snapshot": json.dumps(template_doc.as_dict(), default=str),
 	}
 
 
@@ -89,7 +80,5 @@ def get_message_template_field(msg, field: str):
 
 
 def _read_field(msg, key: str):
-	"""Read `key` from a dict or Document-like object."""
-	if isinstance(msg, dict) or hasattr(msg, "get"):
-		return msg.get(key)
-	return getattr(msg, key, None)
+	"""Read `key` from a message dict or Document (both support `.get`)."""
+	return msg.get(key)
