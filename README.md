@@ -118,6 +118,15 @@ Extends `WhatsApp Message` via `extend_doctype_class`:
 - `populate_template_params` resolves `Link` fields pointing to `User` (such as `lead_owner`) to the user's `full_name` via `doc.flags.custom_ref_doc` whenever `template` is set and `message_id` is empty, leaving `body_param` and existing `custom_ref_doc` untouched.
 - `WhatsAppMessageTemplateMediaMixin` populates `attach` from `template.sample` in `before_insert` (when `template` is set and `message_id` is empty), and in `notify` enforces the Marketing resend cooldown, replaces upstream's hardcoded `document.pdf` filename with `File.file_name` (or the decoded basename), and adds the `VIDEO` header component that upstream `send_template` omits.
 
+**Template deletion and sync (`whatsapp_standalone/template_sync.py`)**
+
+- Extends `WhatsApp Templates` without changing upstream `frappe_whatsapp`: deleting a local template sends the Meta DELETE request by template name, then allows Frappe to remove the document only after Meta accepts deletion or reports that the template no longer exists.
+- A Meta deletion error such as an invalid token or permission failure keeps the Frappe document and shows the remote error; it is not treated as a successful local deletion.
+- “Sync from Meta” requires read permission on `WhatsApp Account` and read, create, write, and delete permissions on `WhatsApp Templates`. Account and template listings respect user-level record permissions, and each existing template is checked for write permission before it is updated. Sync fetches all pages once per accessible active account, then uses that same complete response to update templates and reconcile deletions.
+- Reconciliation is scoped to the account and template name. Because upstream requires `template_name` to be unique, only one language variant is stored per template name: an active existing language is retained when possible; otherwise the active variant with the normalized, lexicographically first language code is selected. Language-code case and hyphen/underscore differences are normalized without dropping region subtags.
+- Local rows are removed only when a name is absent from Meta or every returned language variant is `PENDING_DELETION`. Frappe's document deletion lifecycle handles cleanup; if a local link prevents deletion, the row is retained and a warning is logged. Sync skips only the remote DELETE request for this local cleanup.
+- A Meta API failure, incomplete page, or malformed response—including an invalid pagination cursor—leaves local rows unchanged for that account. A DELETE response must explicitly contain `success: true`; only the current request's clear “template not found” response is treated as already deleted, while other rejections or ambiguous responses block local deletion.
+
 **CRM chat view (`whatsapp_standalone/chat_view.py`)**
 
 Overrides `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_methods` and hooks `WhatsApp Message` `on_update`:
@@ -148,5 +157,5 @@ Overrides `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_met
 The tests use stub modules, so no site is needed. Run them from the bench directory (the folder that holds `apps/` and `env/`):
 
 ```bash
-env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params whatsapp_standalone.test_chat_view whatsapp_standalone.test_delivery_errors whatsapp_standalone.test_indexes whatsapp_standalone.test_media_files
+env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params whatsapp_standalone.test_chat_view whatsapp_standalone.test_delivery_errors whatsapp_standalone.test_indexes whatsapp_standalone.test_media_files whatsapp_standalone.test_template_sync
 ```
