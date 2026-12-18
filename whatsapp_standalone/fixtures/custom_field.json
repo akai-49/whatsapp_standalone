@@ -28,5 +28,17 @@
 		"label": "Failed At",
 		"name": "WhatsApp Message-failed_at",
 		"read_only": 1
+	},
+	{
+		"depends_on": "eval:doc.template_archive",
+		"doctype": "Custom Field",
+		"dt": "WhatsApp Message",
+		"fieldname": "template_archive",
+		"fieldtype": "Link",
+		"insert_after": "template",
+		"label": "Template Archive",
+		"name": "WhatsApp Message-template_archive",
+		"options": "WhatsApp Template Archive",
+		"read_only": 1
 	}
 ]

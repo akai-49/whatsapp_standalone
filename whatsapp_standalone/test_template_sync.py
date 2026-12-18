@@ -1,8 +1,9 @@
 """Tests for WhatsApp template deletion and sync reconciliation."""
 
 import unittest
+from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import call, patch
+from unittest.mock import MagicMock, call, patch
 
 from whatsapp_standalone import hooks
 from whatsapp_standalone.template_sync import (
@@ -26,6 +27,21 @@ class FakeTemplateDocument:
 		getattr(self, fieldname).append(SimpleNamespace(**value))
 
 
+class FieldStub:
+	"""Query-builder column stand-in: `column == value` returns a comparable predicate tuple."""
+
+	def __init__(self, name):
+		self.name = name
+
+	def __eq__(self, other):
+		if isinstance(other, FieldStub):
+			return self is other
+		return ("eq", self.name, other)
+
+	def __hash__(self):
+		return hash(self.name)
+
+
 class FakeLinkExistsError(Exception):
 	"""Stand-in for Frappe's LinkExistsError."""
 
@@ -38,6 +54,15 @@ class TestTemplateDeletion(unittest.TestCase):
 		request_patcher = patch("whatsapp_standalone.template_sync.make_request")
 		self.make_request = request_patcher.start()
 		self.addCleanup(request_patcher.stop)
+		linked_patcher = patch("whatsapp_standalone.template_sync.get_linked_docs", return_value=[])
+		self.get_linked_docs = linked_patcher.start()
+		self.addCleanup(linked_patcher.stop)
+		dynamic_patcher = patch(
+			"whatsapp_standalone.template_sync.get_dynamic_linked_docs", create=True, return_value=[]
+		)
+		self.get_dynamic_linked_docs = dynamic_patcher.start()
+		self.addCleanup(dynamic_patcher.stop)
+		self.frappe.db.exists.return_value = None
 		self.account = SimpleNamespace(
 			url="https://graph.facebook.com",
 			version="v23.0",
@@ -153,6 +178,218 @@ class TestTemplateDeletion(unittest.TestCase):
 		self.frappe.get_doc.assert_not_called()
 
 
+class TestTemplateArchiveOnDelete(unittest.TestCase):
+	"""Tests for archiving linked messages and checking non-message blockers on delete."""
+
+	def setUp(self):
+		patcher = patch("whatsapp_standalone.template_sync.frappe")
+		self.frappe = patcher.start()
+		self.addCleanup(patcher.stop)
+		archive_patcher = patch("whatsapp_standalone.template_archive.frappe", new=self.frappe)
+		archive_patcher.start()
+		self.addCleanup(archive_patcher.stop)
+		request_patcher = patch("whatsapp_standalone.template_sync.make_request")
+		self.make_request = request_patcher.start()
+		self.addCleanup(request_patcher.stop)
+		linked_patcher = patch("whatsapp_standalone.template_sync.get_linked_docs", create=True, return_value=[])
+		self.get_linked_docs = linked_patcher.start()
+		self.addCleanup(linked_patcher.stop)
+		dynamic_patcher = patch(
+			"whatsapp_standalone.template_sync.get_dynamic_linked_docs", create=True, return_value=[]
+		)
+		self.get_dynamic_linked_docs = dynamic_patcher.start()
+		self.addCleanup(dynamic_patcher.stop)
+
+		self.frappe.LinkExistsError = FakeLinkExistsError
+		self.frappe.utils.now_datetime.return_value = datetime(2026, 12, 18, 12, 0, 0)
+		self.frappe.session.user = "Administrator"
+		self.frappe.db.exists.return_value = None
+
+		self.account = SimpleNamespace(
+			url="https://graph.facebook.com",
+			version="v23.0",
+			business_id="waba-123",
+		)
+		self.account.get_password = lambda field: "token-123"
+
+		doc_data = {
+			"doctype": "WhatsApp Templates",
+			"name": "edu_school_brochure-en",
+			"whatsapp_account": "WABA Account",
+			"actual_name": "edu_school_brochure",
+			"template_name": "edu_school_brochure",
+			"language_code": "en",
+			"category": "UTILITY",
+			"status": "APPROVED",
+			"id": "template-123",
+			"template": "Hello {{1}}",
+		}
+		self.doc = SimpleNamespace(**doc_data)
+		self.doc.as_dict = lambda: dict(doc_data)
+
+		self.table = SimpleNamespace(
+			template=FieldStub("template"),
+			template_archive=FieldStub("template_archive"),
+		)
+		self.frappe.qb.DocType.return_value = self.table
+		self.update_chain = MagicMock()
+		self.update_chain.set.return_value = self.update_chain
+		self.update_chain.where.return_value = self.update_chain
+		self.frappe.qb.update.return_value = self.update_chain
+
+	def test_linked_messages_are_archived_and_detached(self):
+		self.get_linked_docs.return_value = [
+			{"doc": self.doc.name, "reference_doctype": "WhatsApp Message", "reference_docname": "MSG-1"}
+		]
+		self.frappe.db.exists.return_value = "MSG-1"
+		archive_doc = SimpleNamespace(name="ARCH-001")
+		archive_to_insert = MagicMock()
+		archive_to_insert.insert.return_value = archive_doc
+		self.frappe.get_doc.side_effect = [self.account, archive_to_insert]
+		self.make_request.return_value = {"success": True}
+
+		WhatsAppTemplatesDeletionMixin.on_trash(self.doc)
+
+		archive_payload = self.frappe.get_doc.call_args_list[1].args[0]
+		self.assertEqual(archive_payload["doctype"], "WhatsApp Template Archive")
+		self.assertEqual(archive_payload["template_name"], "edu_school_brochure")
+		archive_to_insert.insert.assert_called_once_with(ignore_permissions=True)
+		self.frappe.qb.update.assert_called_once_with(self.table)
+		self.assertEqual(
+			self.update_chain.set.call_args_list,
+			[
+				call(self.table.template, None),
+				call(self.table.template_archive, "ARCH-001"),
+			],
+		)
+		self.update_chain.where.assert_called_once_with(("eq", "template", self.doc.name))
+		self.update_chain.run.assert_called_once()
+
+	def test_no_messages_creates_no_archive(self):
+		self.frappe.get_doc.return_value = self.account
+		self.make_request.return_value = {"success": True}
+
+		WhatsAppTemplatesDeletionMixin.on_trash(self.doc)
+
+		self.assertEqual(self.frappe.get_doc.call_count, 1)
+		self.frappe.qb.update.assert_not_called()
+
+	def test_notification_link_blocks_before_any_meta_call(self):
+		self.get_linked_docs.return_value = [
+			{"doc": self.doc.name, "reference_doctype": "WhatsApp Message", "reference_docname": "MSG-1"},
+			{"doc": self.doc.name, "reference_doctype": "WhatsApp Notification", "reference_docname": "Notify Lead"},
+		]
+		self.frappe.db.exists.return_value = "MSG-1"
+		self.frappe.throw.side_effect = lambda msg, exc=None, **kw: (_ for _ in ()).throw(
+			(exc or RuntimeError)(msg)
+		)
+
+		with self.assertRaises(FakeLinkExistsError) as ctx:
+			WhatsAppTemplatesDeletionMixin.on_trash(self.doc)
+
+		self.assertIn("WhatsApp Notification", str(ctx.exception))
+		self.assertIn("Notify Lead", str(ctx.exception))
+		self.assertEqual(self.frappe.throw.call_args.kwargs.get("exc"), FakeLinkExistsError)
+		self.make_request.assert_not_called()
+		self.frappe.get_doc.assert_not_called()
+		self.frappe.qb.update.assert_not_called()
+
+	def test_dynamic_link_blocks_before_any_meta_call(self):
+		self.get_dynamic_linked_docs.return_value = [
+			{"doc": self.doc.name, "reference_doctype": "ToDo", "reference_docname": "TODO-1"}
+		]
+		self.frappe.db.exists.return_value = "MSG-1"
+		self.frappe.throw.side_effect = lambda msg, exc=None, **kw: (_ for _ in ()).throw(
+			(exc or RuntimeError)(msg)
+		)
+
+		with self.assertRaises(FakeLinkExistsError) as ctx:
+			WhatsAppTemplatesDeletionMixin.on_trash(self.doc)
+
+		self.assertIn("TODO-1", str(ctx.exception))
+		self.make_request.assert_not_called()
+		self.frappe.qb.update.assert_not_called()
+
+	def test_meta_failure_leaves_messages_linked_and_no_archive(self):
+		self.get_linked_docs.return_value = [
+			{"doc": self.doc.name, "reference_doctype": "WhatsApp Message", "reference_docname": "MSG-1"}
+		]
+		self.frappe.db.exists.return_value = "MSG-1"
+		self.frappe.get_doc.return_value = self.account
+		self.make_request.return_value = {
+			"success": False,
+			"error": {"error_user_msg": "Meta rejected delete"},
+		}
+		self.frappe.throw.side_effect = RuntimeError("Meta rejected delete")
+
+		with self.assertRaises(RuntimeError):
+			WhatsAppTemplatesDeletionMixin.on_trash(self.doc)
+
+		self.assertEqual(self.frappe.get_doc.call_count, 1)
+		self.frappe.qb.update.assert_not_called()
+
+	def test_template_not_found_still_archives(self):
+		self.frappe.db.exists.return_value = "MSG-1"
+		archive_doc = SimpleNamespace(name="ARCH-404")
+		archive_to_insert = MagicMock()
+		archive_to_insert.insert.return_value = archive_doc
+		self.frappe.get_doc.side_effect = [self.account, archive_to_insert]
+		self.make_request.return_value = {
+			"success": False,
+			"error": {"error_user_title": "Message Template Not Found"},
+		}
+
+		WhatsAppTemplatesDeletionMixin.on_trash(self.doc)
+
+		self.frappe.throw.assert_not_called()
+		archive_to_insert.insert.assert_called_once_with(ignore_permissions=True)
+		self.update_chain.run.assert_called_once()
+
+	def test_pending_deletion_archives_without_meta_call(self):
+		self.doc.status = "PENDING_DELETION"
+		self.frappe.db.exists.return_value = "MSG-1"
+		archive_doc = SimpleNamespace(name="ARCH-PEND")
+		archive_to_insert = MagicMock()
+		archive_to_insert.insert.return_value = archive_doc
+		self.frappe.get_doc.return_value = archive_to_insert
+
+		WhatsAppTemplatesDeletionMixin.on_trash(self.doc)
+
+		self.make_request.assert_not_called()
+		archive_to_insert.insert.assert_called_once_with(ignore_permissions=True)
+		self.update_chain.run.assert_called_once()
+
+	def test_sync_cleanup_flag_archives_without_meta_call(self):
+		self.doc.flags = SimpleNamespace(skip_meta_template_delete=True)
+		self.frappe.db.exists.return_value = "MSG-1"
+		archive_doc = SimpleNamespace(name="ARCH-SYNC")
+		archive_to_insert = MagicMock()
+		archive_to_insert.insert.return_value = archive_doc
+		self.frappe.get_doc.return_value = archive_to_insert
+
+		WhatsAppTemplatesDeletionMixin.on_trash(self.doc)
+
+		self.make_request.assert_not_called()
+		archive_to_insert.insert.assert_called_once_with(ignore_permissions=True)
+		self.update_chain.run.assert_called_once()
+
+	def test_detach_does_not_touch_modified(self):
+		from whatsapp_standalone.template_sync import _archive_and_detach_messages
+
+		self.frappe.db.exists.return_value = "MSG-1"
+		archive_doc = SimpleNamespace(name="ARCH-MOD")
+		archive_to_insert = MagicMock()
+		archive_to_insert.insert.return_value = archive_doc
+		self.frappe.get_doc.return_value = archive_to_insert
+
+		result = _archive_and_detach_messages(self.doc)
+
+		self.assertEqual(result, "ARCH-MOD")
+		self.frappe.db.set_value.assert_not_called()
+		updated_columns = [c.args[0] for c in self.update_chain.set.call_args_list]
+		self.assertEqual(updated_columns, [self.table.template, self.table.template_archive])
+
+
 class TestTemplateSync(unittest.TestCase):
 	def setUp(self):
 		patcher = patch("whatsapp_standalone.template_sync.frappe")
@@ -161,6 +398,15 @@ class TestTemplateSync(unittest.TestCase):
 		request_patcher = patch("whatsapp_standalone.template_sync.make_request")
 		self.make_request = request_patcher.start()
 		self.addCleanup(request_patcher.stop)
+		linked_patcher = patch("whatsapp_standalone.template_sync.get_linked_docs", return_value=[])
+		self.get_linked_docs = linked_patcher.start()
+		self.addCleanup(linked_patcher.stop)
+		dynamic_patcher = patch(
+			"whatsapp_standalone.template_sync.get_dynamic_linked_docs", create=True, return_value=[]
+		)
+		self.get_dynamic_linked_docs = dynamic_patcher.start()
+		self.addCleanup(dynamic_patcher.stop)
+		self.frappe.db.exists.return_value = None
 		self.account = SimpleNamespace(
 			name="WABA Account",
 			url="https://graph.facebook.com",

@@ -4,7 +4,14 @@ from urllib.parse import urlencode, urlsplit
 
 import frappe
 from frappe.integrations.utils import make_request
+from frappe.model.delete_doc import get_dynamic_linked_docs, get_linked_docs
 
+from whatsapp_standalone.template_archive import build_template_archive
+
+ACCOUNT_DOCTYPE = "WhatsApp Account"
+TEMPLATE_DOCTYPE = "WhatsApp Templates"
+MESSAGE_DOCTYPE = "WhatsApp Message"
+DELETE_LINK_METHOD = "Delete"
 PENDING_DELETION_STATUS = "PENDING_DELETION"
 BUTTON_TYPE_MAP = {
 	"URL": "Visit Website",
@@ -17,56 +24,146 @@ BUTTON_TYPE_MAP = {
 
 
 class WhatsAppTemplatesDeletionMixin:
-	"""Delete a Meta template before Frappe removes its local document."""
+	"""Delete a Meta template and archive linked messages before Frappe removes its local document."""
 
 	def on_trash(self):
-		"""Delete the template from Meta unless skipped or pending deletion, keeping the Frappe document on remote failure."""
-		if getattr(getattr(self, "flags", None), "skip_meta_template_delete", False):
-			return
-		if str(getattr(self, "status", None) or "").strip().upper() == PENDING_DELETION_STATUS:
-			return
+		"""Block non-message links, delete from Meta, then archive and detach linked messages.
 
-		account_name = getattr(self, "whatsapp_account", None)
-		template_name = getattr(self, "actual_name", None) or getattr(self, "template_name", None)
-		if not account_name:
-			frappe.throw("WhatsApp Account is required before deleting this template")
-		if not template_name:
-			frappe.throw("Template name is required before deleting this template")
-
-		account = frappe.get_doc("WhatsApp Account", account_name)
-		token = account.get_password("token")
-		if not token:
-			frappe.throw("WhatsApp Account access token is missing")
-
-		url = (
-			f"{account.url}/{account.version}/{account.business_id}/message_templates?"
-			f"{urlencode({'name': template_name})}"
-		)
-		headers = {
-			"authorization": f"Bearer {token}",
-			"content-type": "application/json",
-		}
-
-		frappe.flags.integration_request = None
-		try:
-			response = make_request("DELETE", url, headers=headers)
-		except Exception as exc:
-			error = _get_integration_error()
-			if _is_template_not_found(error, exc):
-				frappe.msgprint("Template was already deleted from Meta", alert=True)
-				return
-			_throw_meta_error(error, exc)
-
-		if not isinstance(response, dict) or response.get("success") is not True:
-			error = response.get("error", {}) if isinstance(response, dict) else {}
-			error = error if isinstance(error, dict) else {}
-			if _is_template_not_found(error, RuntimeError("")):
-				frappe.msgprint("Template was already deleted from Meta", alert=True)
-				return
-			_throw_meta_error(
-				error,
-				RuntimeError("Meta did not confirm template deletion"),
+		Side effects:
+			May call Meta's DELETE endpoint, insert one `WhatsApp Template Archive` row,
+			and update linked `WhatsApp Message` rows via `frappe.qb`.
+		"""
+		blockers = _get_blocking_links(self)
+		if blockers:
+			blocker = blockers[0]
+			blocker_dt = blocker.get("reference_doctype") or ""
+			blocker_dn = blocker.get("reference_docname") or ""
+			template_label = getattr(self, "name", None) or getattr(self, "template_name", None) or ""
+			frappe.throw(
+				f"Cannot delete {TEMPLATE_DOCTYPE} {template_label} because it is linked with {blocker_dt} {blocker_dn}",
+				exc=frappe.LinkExistsError,
 			)
+			return
+
+		if not _delete_from_meta(self):
+			return
+		_archive_and_detach_messages(self)
+
+
+def _get_blocking_links(template_doc) -> list[dict]:
+	"""Return static and dynamic links pointing to `template_doc` from doctypes other than `WhatsApp Message`.
+
+	Args:
+		template_doc: the `WhatsApp Templates` document being deleted.
+
+	Returns:
+		List of link dicts (with `reference_doctype`, `reference_docname`) excluding
+		`WhatsApp Message`.
+	"""
+	if not getattr(template_doc, "name", None):
+		return []
+
+	links = [
+		*(get_linked_docs(template_doc, method=DELETE_LINK_METHOD) or []),
+		*(get_dynamic_linked_docs(template_doc, method=DELETE_LINK_METHOD) or []),
+	]
+	return [link for link in links if link.get("reference_doctype") != MESSAGE_DOCTYPE]
+
+
+def _delete_from_meta(template_doc) -> bool:
+	"""Delete `template_doc` from Meta unless skipped, pending deletion, or already absent.
+
+	Args:
+		template_doc: the `WhatsApp Templates` document being deleted.
+
+	Returns:
+		True when deletion may continue locally; False if Meta or validation threw without raising.
+
+	Side effects:
+		Sends a DELETE request to Meta via `make_request`.
+	"""
+	if getattr(getattr(template_doc, "flags", None), "skip_meta_template_delete", False):
+		return True
+	if str(getattr(template_doc, "status", None) or "").strip().upper() == PENDING_DELETION_STATUS:
+		return True
+
+	account_name = getattr(template_doc, "whatsapp_account", None)
+	template_name = getattr(template_doc, "actual_name", None) or getattr(template_doc, "template_name", None)
+	if not account_name:
+		frappe.throw("WhatsApp Account is required before deleting this template")
+		return False
+	if not template_name:
+		frappe.throw("Template name is required before deleting this template")
+		return False
+
+	account = frappe.get_doc(ACCOUNT_DOCTYPE, account_name)
+	token = account.get_password("token")
+	if not token:
+		frappe.throw("WhatsApp Account access token is missing")
+		return False
+
+	url = (
+		f"{account.url}/{account.version}/{account.business_id}/message_templates?"
+		f"{urlencode({'name': template_name})}"
+	)
+	headers = {
+		"authorization": f"Bearer {token}",
+		"content-type": "application/json",
+	}
+
+	frappe.flags.integration_request = None
+	try:
+		response = make_request("DELETE", url, headers=headers)
+	except Exception as exc:
+		error = _get_integration_error()
+		if _is_template_not_found(error, exc):
+			frappe.msgprint("Template was already deleted from Meta", alert=True)
+			return True
+		_throw_meta_error(error, exc)
+		return False
+
+	if not isinstance(response, dict) or response.get("success") is not True:
+		error = response.get("error", {}) if isinstance(response, dict) else {}
+		error = error if isinstance(error, dict) else {}
+		if _is_template_not_found(error, RuntimeError("")):
+			frappe.msgprint("Template was already deleted from Meta", alert=True)
+			return True
+		_throw_meta_error(
+			error,
+			RuntimeError("Meta did not confirm template deletion"),
+		)
+		return False
+
+	return True
+
+
+def _archive_and_detach_messages(template_doc) -> str | None:
+	"""Archive `template_doc` and re-point linked `WhatsApp Message` rows without touching `modified`.
+
+	Args:
+		template_doc: the `WhatsApp Templates` document being deleted.
+
+	Returns:
+		The created `WhatsApp Template Archive` name, or `None` when no messages link to it.
+
+	Side effects:
+		Inserts one `WhatsApp Template Archive` record (`ignore_permissions=True`) and runs a
+		single `frappe.qb` UPDATE setting `template = NULL` and `template_archive = <name>`.
+	"""
+	template_name = getattr(template_doc, "name", None)
+	if not template_name or not frappe.db.exists(MESSAGE_DOCTYPE, {"template": template_name}):
+		return None
+
+	archive_doc = frappe.get_doc(build_template_archive(template_doc)).insert(ignore_permissions=True)
+	message_table = frappe.qb.DocType(MESSAGE_DOCTYPE)
+	(
+		frappe.qb.update(message_table)
+		.set(message_table.template, None)
+		.set(message_table.template_archive, archive_doc.name)
+		.where(message_table.template == template_name)
+		.run()
+	)
+	return archive_doc.name
 
 
 def _get_integration_error():

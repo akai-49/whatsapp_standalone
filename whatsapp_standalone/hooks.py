@@ -269,6 +269,7 @@ fixtures = [
 					"WhatsApp Message-failure_code",
 					"WhatsApp Message-failure_reason",
 					"WhatsApp Message-failed_at",
+					"WhatsApp Message-template_archive",
 				],
 			]
 		],
