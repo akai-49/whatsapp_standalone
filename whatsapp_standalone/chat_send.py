@@ -8,7 +8,6 @@ account that the page names.
 import frappe
 
 from whatsapp_standalone.chat_view import (
-	CHAT_DOCTYPES,
 	MESSAGE_DOCTYPE,
 	REACTION_CONTENT_TYPE,
 	TEMPLATE_DOCTYPE,
@@ -18,7 +17,7 @@ from whatsapp_standalone.chat_view import (
 	check_access,
 	get_customer_number,
 	get_template_buttons,
-	has_reference_read_permission,
+	is_in_readable_chat,
 )
 from whatsapp_standalone.media_files import FILE_CONTENT_TYPES, get_readable_file
 from whatsapp_standalone.template_params import get_field_names, get_field_values
@@ -225,7 +224,7 @@ def _get_target(name: str, action: str) -> dict:
 	)
 	if not target:
 		frappe.throw("Referenced WhatsApp message does not exist.", frappe.DoesNotExistError)
-	if target["reference_doctype"] not in CHAT_DOCTYPES or not has_reference_read_permission(target, {}):
+	if not is_in_readable_chat(target):
 		frappe.throw("Not permitted to access the referenced WhatsApp message.", frappe.PermissionError)
 	if not target["message_id"]:
 		status = target["status"] or "Pending"

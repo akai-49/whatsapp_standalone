@@ -440,7 +440,7 @@ class TestTargetOfReplyAndReaction(SendCallTestCase):
 		self.assert_target_refused(frappe.PermissionError, text)
 
 		self.frappe.permissions.has_permission.return_value = True
-		for reference in ((None, None), ("Supplier", "SUP-1"), ("CRM Lead", "DELETED")):
+		for reference in ((None, None), ("CRM Lead", None), ("Supplier", "SUP-1"), ("CRM Lead", "DELETED")):
 			with self.subTest(reference=reference):
 				self.tables["WhatsApp Message"] = [
 					make_incoming(name="ASKED", reference_doctype=reference[0], reference_name=reference[1])

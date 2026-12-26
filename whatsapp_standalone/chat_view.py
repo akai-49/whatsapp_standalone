@@ -435,6 +435,15 @@ def has_reference_read_permission(row: dict, cache: dict[tuple[str, str], bool])
 	return cache[key]
 
 
+def is_in_readable_chat(message: dict) -> bool:
+	"""Return True if the message belongs to a lead or deal that the user may read."""
+	return bool(
+		message["reference_doctype"] in CHAT_DOCTYPES
+		and message["reference_name"]
+		and has_reference_read_permission(message, {})
+	)
+
+
 def _apply_reactions(messages: list[dict], perm_cache: dict[tuple[str, str], bool]) -> None:
 	"""Add the newest reaction of each side to its message, also from other records that the user may read."""
 	by_id = {msg["message_id"]: msg for msg in messages if msg["message_id"]}

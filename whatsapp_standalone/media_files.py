@@ -36,6 +36,23 @@ class WhatsAppMediaFileMixin:
 				self.is_private = 1
 		super().before_insert()
 
+	def is_downloadable(self) -> bool:
+		"""Return True if the user may open the file. A reader of a lead or deal opens the files of its chat.
+
+		Frappe asks for the read right on `WhatsApp Message`. Only an older CRM gave it to the sales roles.
+		"""
+		if super().is_downloadable():
+			return True
+		if self.attached_to_doctype != MESSAGE_DOCTYPE:
+			return False
+
+		from whatsapp_standalone.chat_view import is_in_readable_chat  # That module imports this one.
+
+		message = frappe.db.get_value(
+			MESSAGE_DOCTYPE, self.attached_to_name, ["reference_doctype", "reference_name"], as_dict=True
+		)
+		return bool(message and is_in_readable_chat(message))
+
 	def _is_received(self) -> bool:
 		"""Return True if this is the content of a file that a customer sent."""
 		if not self.content or self.file_url:

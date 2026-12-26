@@ -2,9 +2,10 @@
 
 import types
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, create_autospec, patch
 
 import frappe
+import frappe.permissions
 import requests
 from frappe.core.doctype.file.file import File
 
@@ -29,6 +30,7 @@ class _BaseFile:
 		self.content = b""
 		self.file_url = None
 		self.is_private = 0
+		self.is_open_for_frappe = False
 		self.__dict__.update(values)
 		self.name_at_save = "not saved"
 		self.private_at_save = "not saved"
@@ -36,6 +38,9 @@ class _BaseFile:
 	def before_insert(self):
 		self.name_at_save = self.file_name
 		self.private_at_save = self.is_private
+
+	def is_downloadable(self):
+		return self.is_open_for_frappe
 
 
 class _File(WhatsAppMediaFileMixin, _BaseFile):
@@ -86,7 +91,8 @@ class TestWhatsAppMediaFileName(unittest.TestCase):
 			"whatsapp_standalone.media_files.WhatsAppMediaFileMixin",
 			hooks.extend_doctype_class["File"],
 		)
-		self.assertTrue(callable(getattr(File, "before_insert", None)))
+		for method in ("before_insert", "is_downloadable"):
+			self.assertTrue(callable(getattr(File, method, None)), method)
 
 
 class FileTestCase(unittest.TestCase):
@@ -133,6 +139,64 @@ class TestReceivedFilesArePrivate(FileTestCase):
 			with self.subTest(label):
 				self.assertEqual(self.is_private_at_save(**values), 0)
 				self.assertEqual(self.is_private_at_save(is_private=1, **values), 1)
+
+
+class TestWhoMayOpenAFile(FileTestCase):
+	"""Runs for a sales user without a read right on `WhatsApp Message`, as on a new CRM 16.10 site."""
+
+	def setUp(self):
+		super().setUp()
+		patcher = patch("whatsapp_standalone.chat_view.frappe", new=self.frappe)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
+		records = {
+			"MSG-1": ("CRM Lead", "LEAD-1"),
+			"MSG-DEAL": ("CRM Deal", "DEAL-1"),
+			"MSG-COLLEAGUE": ("CRM Lead", "LEAD-COLLEAGUE"),
+			"MSG-LEAD-DELETED": ("CRM Lead", "LEAD-DELETED"),
+			"MSG-INVOICE": ("Sales Invoice", "INV-1"),
+			"MSG-NO-NAME": ("CRM Lead", None),
+			"MSG-NO-RECORD": (None, None),
+		}
+		self.tables["WhatsApp Message"] = [
+			{"name": name, "reference_doctype": doctype, "reference_name": record}
+			for name, (doctype, record) in records.items()
+		]
+		self.frappe.db.exists.side_effect = lambda doctype, name: name != "LEAD-DELETED"
+		self.frappe.permissions.has_permission = create_autospec(
+			frappe.permissions.has_permission,
+			side_effect=lambda doctype, ptype, doc, **kwargs: ptype == "read" and doc != "LEAD-COLLEAGUE",
+		)
+
+	def test_a_reader_of_the_lead_or_deal_opens_the_file(self):
+		for message in ("MSG-1", "MSG-DEAL"):
+			with self.subTest(message):
+				self.assertIs(_File("photo.jpg", attached_to_name=message).is_downloadable(), True)
+
+	def test_a_file_stays_closed_without_a_lead_that_the_user_may_read(self):
+		for message in (
+			"MSG-COLLEAGUE",
+			"MSG-LEAD-DELETED",
+			"MSG-INVOICE",
+			"MSG-NO-NAME",
+			"MSG-NO-RECORD",
+			"MSG-DELETED",
+			None,
+		):
+			with self.subTest(message=message):
+				self.assertIs(_File("photo.jpg", attached_to_name=message).is_downloadable(), False)
+
+	def test_only_the_files_of_messages_open_this_way(self):
+		for doctype in ("Communication", "CRM Lead", None):
+			with self.subTest(doctype=doctype):
+				self.assertIs(_File("photo.jpg", attached_to_doctype=doctype).is_downloadable(), False)
+
+	def test_a_file_that_frappe_opens_stays_open(self):
+		for message in ("MSG-1", "MSG-COLLEAGUE", None):
+			with self.subTest(message=message):
+				file = _File("photo.jpg", attached_to_name=message, is_open_for_frappe=True)
+				self.assertIs(file.is_downloadable(), True)
 
 
 class _BaseMessage:
