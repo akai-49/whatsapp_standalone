@@ -1,11 +1,14 @@
-"""Tests for the names of files attached to WhatsApp messages. No site or database is used."""
+"""Tests for the files of WhatsApp messages. No site or database is used."""
 
 import unittest
+from unittest.mock import patch
 
+import frappe
 from frappe.core.doctype.file.file import File
 
 from whatsapp_standalone import hooks
-from whatsapp_standalone.media_files import WhatsAppMediaFileMixin
+from whatsapp_standalone.media_files import WhatsAppMediaFileMixin, get_readable_file
+from whatsapp_standalone.test_chat_view import FakeTables, at, fake_throw
 
 
 class _BaseFile:
@@ -69,6 +72,47 @@ class TestWhatsAppMediaFileName(unittest.TestCase):
 			hooks.extend_doctype_class["File"],
 		)
 		self.assertTrue(callable(getattr(File, "before_insert", None)))
+
+
+class TestGetReadableFile(unittest.TestCase):
+	URL = "/private/files/x.pdf"
+
+	def setUp(self):
+		patcher = patch("whatsapp_standalone.media_files.frappe")
+		self.frappe = patcher.start()
+		self.addCleanup(patcher.stop)
+		self.frappe.DoesNotExistError = frappe.DoesNotExistError
+		self.frappe.throw.side_effect = fake_throw
+
+		tables = FakeTables(
+			{
+				"File": [
+					{"name": "copy", "file_url": self.URL, "creation": at(2)},
+					{"name": "original", "file_url": self.URL, "creation": at(1)},
+					{"name": "other", "file_url": "/private/files/y.pdf", "creation": at(0)},
+				]
+			}
+		)
+		self.frappe.get_all.side_effect = tables.get_all
+		self.frappe.get_doc.side_effect = lambda doctype, name: (doctype, name)
+		self.readable = {"copy", "original", "other"}
+		self.frappe.has_permission.side_effect = lambda doctype, ptype, name: (
+			(doctype, ptype) == ("File", "read") and name in self.readable
+		)
+
+	def test_the_oldest_readable_file_is_used(self):
+		self.assertEqual(get_readable_file(self.URL), ("File", "original"))
+
+		self.readable = {"copy"}
+		self.assertEqual(get_readable_file(self.URL), ("File", "copy"))
+
+	def test_missing_and_not_readable_give_the_same_error(self):
+		self.readable = set()
+		for url in (self.URL, "/private/files/nope.pdf"):
+			with self.subTest(url=url):
+				with self.assertRaises(frappe.DoesNotExistError) as raised:
+					get_readable_file(url)
+				self.assertEqual(str(raised.exception), f"No File found for attachment '{url}'.")
 
 
 if __name__ == "__main__":

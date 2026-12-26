@@ -5,11 +5,30 @@ from unittest.mock import patch
 
 import frappe
 
-from whatsapp_standalone.chat_send import get_conversation, get_sendable_templates, is_whatsapp_enabled
-from whatsapp_standalone.test_chat_view import CUSTOMER, LEAD, ChatTestCase, at, make_template
+from whatsapp_standalone.chat_send import (
+	get_conversation,
+	get_sendable_templates,
+	is_whatsapp_enabled,
+	react_to_message,
+	send_message,
+	send_template,
+)
+from whatsapp_standalone.test_chat_view import (
+	CUSTOMER,
+	DEAL,
+	LEAD,
+	OTHER_CUSTOMER,
+	ChatTestCase,
+	at,
+	make_incoming,
+	make_msg,
+	make_template,
+)
 
 ACCOUNT = {"name": "Main", "status": "Active", "is_default_outgoing": 1}
 OWNER = "ravi@example.com"
+FILE_URL = "/private/files/offer.pdf"
+ON_LEAD = {"reference_doctype": "CRM Lead", "reference_docname": LEAD}
 
 # Every key that the template dialog of CRM 16.10 reads.
 PAGE_TEMPLATE_KEYS = {
@@ -213,3 +232,275 @@ class TestGetSendableTemplates(SendTestCase):
 			return self.frappe.get_all.call_count + self.frappe.db.get_value.call_count
 
 		self.assertEqual(count_queries(1), count_queries(8))
+
+
+class FakeMessage:
+	"""A new `WhatsApp Message`. Its insert is where `frappe_whatsapp` sends."""
+
+	name = "MSG-NEW"
+
+	def __init__(self, values, test):
+		self.values = values
+		self.test = test
+
+	def insert(self, **options):
+		if self.test.meta_error:
+			raise self.test.meta_error
+		self.test.sent.append((self.values, options))
+
+
+class SendCallTestCase(SendTestCase):
+	"""Records what is sent. Meta accepts it, unless `meta_error` is set."""
+
+	def setUp(self):
+		super().setUp()
+		patcher = patch("whatsapp_standalone.media_files.frappe", new=self.frappe)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		for error in ("DoesNotExistError", "PermissionError"):
+			setattr(self.frappe, error, getattr(frappe, error))
+
+		self.sent = []
+		self.meta_error = None
+		self.frappe.get_doc.side_effect = self.fake_get_doc
+		self.tables["CRM Lead"] = [{"name": LEAD}]
+		self.tables["CRM Deal"] = [{"name": DEAL}]
+		self.tables["File"] = [{"name": "FILE-1", "file_url": FILE_URL, "creation": at(0)}]
+		self.tables["WhatsApp Message"] = [make_incoming(name="ASKED"), make_msg(name="ANSWERED")]
+		self.tables["WhatsApp Templates"] = [make_sendable(), make_sendable(name="old", status="PAUSED")]
+
+	def fake_get_doc(self, source, name=None):
+		"""Return a new message for a dict, else a record with the fields of its row."""
+		if isinstance(source, dict):
+			return FakeMessage(source, self)
+		(row,) = (row for row in self.tables[source] if row["name"] == name)
+		return types.SimpleNamespace(**row)
+
+	def assert_sent(self, **values):
+		"""Check that one message was saved, with exactly these values besides the usual ones."""
+		usual = {
+			"doctype": "WhatsApp Message",
+			"type": "Outgoing",
+			"message_type": "Manual",
+			"content_type": "text",
+			"to": CUSTOMER,
+			"reference_doctype": "CRM Lead",
+			"reference_name": LEAD,
+		}
+		self.assertEqual(self.sent, [({**usual, **values}, {"ignore_permissions": True})])
+		self.sent.clear()
+
+	def assert_refused(self, error, text, call, *args, **kwargs):
+		"""Check that `call` raises exactly this error, and that nothing was sent."""
+		with self.assertRaises(error) as raised:
+			call(*args, **kwargs)
+		self.assertIs(type(raised.exception), error)
+		if text is not None:
+			self.assertEqual(str(raised.exception), text)
+		self.assertEqual(self.sent, [])
+
+
+class TestSendMessage(SendCallTestCase):
+	def test_text(self):
+		name = send_message(to=CUSTOMER, message="Hello", account="Another", **ON_LEAD)
+
+		self.assertEqual(name, "MSG-NEW")
+		self.assert_sent(message="Hello")
+
+	def test_empty_message(self):
+		for message in ("", "  \n", None):
+			with self.subTest(message=message):
+				self.assert_refused(
+					frappe.ValidationError,
+					"Cannot send an empty message.",
+					send_message,
+					to=CUSTOMER,
+					message=message,
+					**ON_LEAD,
+				)
+
+	def test_file(self):
+		for content_type in ("image", "video", "audio", "document"):
+			# Without a caption the text stays empty. The address of the file is not a text.
+			for caption in ("Our offer", ""):
+				with self.subTest(content_type=content_type, caption=caption):
+					send_message(CUSTOMER, caption, FILE_URL, content_type, **ON_LEAD)
+					self.assert_sent(content_type=content_type, attach=FILE_URL, message=caption)
+
+		for content_type in ("text", "flow", "", None):
+			with self.subTest(content_type=content_type):
+				self.assert_refused(
+					frappe.ValidationError,
+					f"Unsupported file type: {content_type}",
+					send_message,
+					CUSTOMER,
+					"Our offer",
+					FILE_URL,
+					content_type,
+					**ON_LEAD,
+				)
+
+	def test_type_of_a_text_is_always_text(self):
+		send_message(CUSTOMER, "Hello", content_type="image", **ON_LEAD)
+
+		self.assert_sent(message="Hello")
+
+	def test_file_that_is_missing_or_not_readable(self):
+		def send(url):
+			return send_message(CUSTOMER, "", url, "document", **ON_LEAD)
+
+		missing = "/private/files/x.pdf"
+		error = "No File found for attachment '{0}'."
+		self.assert_refused(frappe.DoesNotExistError, error.format(missing), send, missing)
+
+		self.frappe.has_permission.side_effect = lambda doctype, *args, **kwargs: doctype != "File"
+		self.assert_refused(frappe.DoesNotExistError, error.format(FILE_URL), send, FILE_URL)
+
+	def test_no_reference_or_no_permission(self):
+		for reference in ((None, None), ("CRM Lead", None), ("CRM Lead", ""), ("User", "Administrator")):
+			with self.subTest(reference=reference):
+				self.assert_refused(
+					frappe.ValidationError,
+					"WhatsApp chats belong to a lead or a deal.",
+					send_message,
+					to=CUSTOMER,
+					message="Hello",
+					reference_doctype=reference[0],
+					reference_docname=reference[1],
+				)
+		for guard in (self.validate_access, self.frappe.has_permission):
+			with self.subTest(guard=guard):
+				guard.side_effect = frappe.PermissionError
+				self.assert_refused(frappe.PermissionError, None, send_message, CUSTOMER, "Hello", **ON_LEAD)
+				guard.side_effect = None
+
+	def test_reply(self):
+		for target in ("ASKED", "ANSWERED"):
+			with self.subTest(target=target):
+				send_message(CUSTOMER, "Yes", reply_to=target, **ON_LEAD)
+				self.assert_sent(message="Yes", is_reply=1, reply_to_message_id="wamid.1")
+
+		send_message(CUSTOMER, "", FILE_URL, "image", reply_to="ASKED", **ON_LEAD)
+		self.assert_sent(
+			content_type="image", attach=FILE_URL, message="", is_reply=1, reply_to_message_id="wamid.1"
+		)
+
+	def test_reply_goes_to_the_number_of_the_quoted_message(self):
+		self.tables["WhatsApp Message"] = [make_incoming(name="OLD", **{"from": f"+{OTHER_CUSTOMER}"})]
+
+		send_message(CUSTOMER, "Yes", reply_to="OLD", **ON_LEAD)
+
+		self.assert_sent(message="Yes", is_reply=1, reply_to_message_id="wamid.1", to=OTHER_CUSTOMER)
+
+
+class TestReactToMessage(SendCallTestCase):
+	def test_reaction(self):
+		self.tables["WhatsApp Message"] = [
+			make_incoming(name="ASKED", reference_doctype="CRM Deal", reference_name=DEAL),
+			make_msg(name="ANSWERED", to="+91 98765-43210", message_id="wamid.2"),
+		]
+
+		self.assertEqual(react_to_message("ASKED", "👍"), "MSG-NEW")
+		self.assert_sent(
+			content_type="reaction",
+			message="👍",
+			reply_to_message_id="wamid.1",
+			reference_doctype="CRM Deal",
+			reference_name=DEAL,
+		)
+		react_to_message("ANSWERED", "")
+		self.assert_sent(content_type="reaction", message="", reply_to_message_id="wamid.2")
+
+	def test_reaction_needs_a_sales_role(self):
+		self.validate_access.side_effect = frappe.PermissionError
+
+		self.assert_refused(frappe.PermissionError, None, react_to_message, "ASKED", "👍")
+		self.frappe.db.get_value.assert_not_called()
+
+
+class TestTargetOfReplyAndReaction(SendCallTestCase):
+	def assert_target_refused(self, error, text):
+		"""Check that a reply and a reaction to the message `ASKED` both give this error."""
+		calls = {
+			"reply to": lambda: send_message(CUSTOMER, "Yes", reply_to="ASKED", **ON_LEAD),
+			"react to": lambda: react_to_message("ASKED", "👍"),
+		}
+		for action, call in calls.items():
+			with self.subTest(action=action):
+				self.assert_refused(error, text.format(action), call)
+
+	def test_missing_target(self):
+		self.tables["WhatsApp Message"] = []
+
+		self.assert_target_refused(frappe.DoesNotExistError, "Referenced WhatsApp message does not exist.")
+
+	def test_target_that_the_user_may_not_read(self):
+		text = "Not permitted to access the referenced WhatsApp message."
+		self.frappe.permissions.has_permission.return_value = False
+		self.assert_target_refused(frappe.PermissionError, text)
+
+		self.frappe.permissions.has_permission.return_value = True
+		for reference in ((None, None), ("Supplier", "SUP-1"), ("CRM Lead", "DELETED")):
+			with self.subTest(reference=reference):
+				self.tables["WhatsApp Message"] = [
+					make_incoming(name="ASKED", reference_doctype=reference[0], reference_name=reference[1])
+				]
+				self.assert_target_refused(frappe.PermissionError, text)
+
+	def test_target_without_a_whatsapp_id(self):
+		for status, shown in (("Failed", "Failed"), (None, "Pending"), ("", "Pending")):
+			with self.subTest(status=status):
+				self.tables["WhatsApp Message"] = [make_msg(name="ASKED", message_id=None, status=status)]
+				self.assert_target_refused(
+					frappe.ValidationError,
+					"Cannot {0} message ASKED: WhatsApp has not acknowledged it yet (status " + shown + ").",
+				)
+
+
+class TestSendTemplate(SendCallTestCase):
+	def test_template(self):
+		self.assertEqual(send_template("welcome-en", CUSTOMER, account="Another", **ON_LEAD), "MSG-NEW")
+
+		self.assert_sent(
+			message_type="Template", use_template=1, template="welcome-en", message="Template message"
+		)
+
+	def test_template_outside_the_list(self):
+		for template in ("old", "deleted", ""):
+			with self.subTest(template=template):
+				self.assert_refused(
+					frappe.ValidationError,
+					"This template cannot be sent from here.",
+					send_template,
+					template,
+					CUSTOMER,
+					**ON_LEAD,
+				)
+
+	def test_template_needs_access(self):
+		self.assert_refused(
+			frappe.ValidationError,
+			"WhatsApp chats belong to a lead or a deal.",
+			send_template,
+			"welcome-en",
+			CUSTOMER,
+		)
+		self.frappe.has_permission.side_effect = frappe.PermissionError
+		self.assert_refused(frappe.PermissionError, None, send_template, "welcome-en", CUSTOMER, **ON_LEAD)
+
+
+class TestEverySend(SendCallTestCase):
+	def test_error_of_meta_reaches_the_user(self):
+		self.meta_error = frappe.ValidationError("Failed to send message Re-engagement message")
+
+		for call in (
+			lambda: send_message(CUSTOMER, "Hello", **ON_LEAD),
+			lambda: react_to_message("ASKED", "👍"),
+			lambda: send_template("welcome-en", CUSTOMER, **ON_LEAD),
+		):
+			self.assert_refused(frappe.ValidationError, str(self.meta_error), call)
+
+	def test_only_a_post_request_can_send(self):
+		for call in (send_message, react_to_message, send_template):
+			with self.subTest(call=call.__name__):
+				self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[call], ("POST",))

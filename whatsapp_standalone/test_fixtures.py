@@ -20,6 +20,9 @@ CRM_CHAT_CALLS = {
 	"crm.api.whatsapp.is_whatsapp_enabled",
 	"whatsapp.whatsapp.api.messages.get_messages",
 	"whatsapp.whatsapp.api.messages.get_conversation",
+	"whatsapp.whatsapp.api.messages.send_message",
+	"whatsapp.whatsapp.api.messages.react_to_message",
+	"whatsapp.whatsapp.api.messages.send_template",
 	"whatsapp.whatsapp.doctype.wa_template.wa_template.get_sendable_templates",
 }
 

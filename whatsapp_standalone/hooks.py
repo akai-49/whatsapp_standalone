@@ -226,6 +226,9 @@ override_whitelisted_methods = {
 	"crm.api.whatsapp.is_whatsapp_enabled": "whatsapp_standalone.chat_send.is_whatsapp_enabled",
 	"whatsapp.whatsapp.api.messages.get_messages": "whatsapp_standalone.chat_view.get_messages",
 	"whatsapp.whatsapp.api.messages.get_conversation": "whatsapp_standalone.chat_send.get_conversation",
+	"whatsapp.whatsapp.api.messages.send_message": "whatsapp_standalone.chat_send.send_message",
+	"whatsapp.whatsapp.api.messages.react_to_message": "whatsapp_standalone.chat_send.react_to_message",
+	"whatsapp.whatsapp.api.messages.send_template": "whatsapp_standalone.chat_send.send_template",
 	"whatsapp.whatsapp.doctype.wa_template.wa_template.get_sendable_templates": "whatsapp_standalone.chat_send.get_sendable_templates",
 }
 #

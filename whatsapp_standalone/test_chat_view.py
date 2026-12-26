@@ -10,9 +10,9 @@ import frappe
 import frappe.permissions
 
 from whatsapp_standalone.chat_view import (
-	_has_reference_read_permission,
 	get_messages,
 	get_template_buttons,
+	has_reference_read_permission,
 	publish_after_commit,
 )
 from whatsapp_standalone.echoes import MAPS_BASE_URL
@@ -132,19 +132,23 @@ def reaction(emoji, message_id, minute, make=make_incoming, **extra):
 class FakeTables(dict):
 	"""Rows per DocType that answer like `frappe.get_all` and `frappe.db.get_value`."""
 
-	def get_all(self, doctype, filters=None, fields=("name",), order_by=None):
-		"""Return the asked fields of the rows that match, in the asked order."""
+	def get_all(self, doctype, filters=None, fields=("name",), order_by=None, pluck=None):
+		"""Return the asked fields of the rows that match, or the values of `pluck`, in the asked order."""
 		rows = [row for row in self.get(doctype, []) if self._matches(row, filters or {})]
 		if order_by:
 			field, _, direction = order_by.partition(" ")
 			rows.sort(key=lambda row: row[field], reverse=direction == "desc")
+		if pluck:
+			return [row.get(pluck) for row in rows]
 		return [frappe._dict({field: row.get(field) for field in fields}) for row in rows]
 
-	def get_value(self, doctype, filters, fieldname, **kwargs):
-		"""Return one field of the first row that matches a name or a dict of filters."""
+	def get_value(self, doctype, filters, fieldname, as_dict=False):
+		"""Return a field, or a dict of fields, of the first row that matches a name or a dict of filters."""
 		filters = filters if isinstance(filters, dict) else {"name": filters}
-		rows = self.get_all(doctype, filters, [fieldname])
-		return rows[0][fieldname] if rows else None
+		rows = self.get_all(doctype, filters, fieldname if as_dict else [fieldname])
+		if not rows:
+			return None
+		return rows[0] if as_dict else rows[0][fieldname]
 
 	@staticmethod
 	def _matches(row, filters):
@@ -758,7 +762,7 @@ class TestPublishAfterCommit(unittest.TestCase):
 		mock_frappe.db.exists.return_value = None
 		cache = {}
 
-		allowed = _has_reference_read_permission(
+		allowed = has_reference_read_permission(
 			{"reference_doctype": "CRM Lead", "reference_name": "CRM-LEAD-GONE"}, cache
 		)
 

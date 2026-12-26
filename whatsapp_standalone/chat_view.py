@@ -402,7 +402,7 @@ def _decorate_location_links(messages: list[dict]) -> None:
 		)
 
 
-def _has_reference_read_permission(row: dict, cache: dict[tuple[str, str], bool]) -> bool:
+def has_reference_read_permission(row: dict, cache: dict[tuple[str, str], bool]) -> bool:
 	"""Return True if `row` has no reference document or the user can read it."""
 	ref_dt = row.get("reference_doctype")
 	ref_dn = row.get("reference_name")
@@ -441,9 +441,7 @@ def _apply_reactions(messages: list[dict], perm_cache: dict[tuple[str, str], boo
 		order_by="creation asc",
 	):
 		target_id = reaction["reply_to_message_id"]
-		if _numbers_match(by_id[target_id], reaction) and _has_reference_read_permission(
-			reaction, perm_cache
-		):
+		if _numbers_match(by_id[target_id], reaction) and has_reference_read_permission(reaction, perm_cache):
 			newest.setdefault(target_id, {})[reaction["type"]] = reaction["message"]
 
 	for target_id, emojis in newest.items():
@@ -467,7 +465,7 @@ def _apply_replies(messages: list[dict], perm_cache: dict[tuple[str, str], bool]
 		if (
 			not target
 			or not _numbers_match(reply, target)
-			or not _has_reference_read_permission(target, perm_cache)
+			or not has_reference_read_permission(target, perm_cache)
 		):
 			continue
 
@@ -502,12 +500,12 @@ def _describe_kind(msg: dict) -> str:
 
 def _numbers_match(msg_a: dict, msg_b: dict) -> bool:
 	"""Return True if both messages belong to the same non-empty customer phone number."""
-	num_a = _customer_number(msg_a)
-	num_b = _customer_number(msg_b)
+	num_a = get_customer_number(msg_a)
+	num_b = get_customer_number(msg_b)
 	return bool(num_a and num_b and num_a == num_b)
 
 
-def _customer_number(msg: dict) -> str:
+def get_customer_number(msg: dict) -> str:
 	"""Extract digits of the customer number (`from` for Incoming, `to` for Outgoing)."""
 	raw = msg.get("from") if msg.get("type") == "Incoming" else msg.get("to")
 	if not isinstance(raw, str):
