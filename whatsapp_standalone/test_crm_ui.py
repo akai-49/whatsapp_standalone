@@ -1,7 +1,10 @@
 """Tests for injecting our stylesheet and chat script into `/crm` HTML responses."""
 
 import hashlib
+import json
 import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -17,11 +20,22 @@ from whatsapp_standalone.crm_ui import (
 )
 
 SAMPLE_HTML = (
-	"<!doctype html><html><head><title>Frappe CRM</title></head>"
-	"<body><div id='app'></div></body></html>"
+	"<!doctype html><html><head><title>Frappe CRM</title></head><body><div id='app'></div></body></html>"
 )
 CSS_PATH = os.path.join(os.path.dirname(__file__), "public", "css", "crm_whatsapp_tab.css")
 JS_PATH = os.path.join(os.path.dirname(__file__), "public", "js", "crm_whatsapp_chat.js")
+# Stands in for a chat of three messages and for one row outside a chat.
+FAKE_PAGE = """
+const scrolled = [];
+globalThis.Element = class {
+	constructor(name, isInChat) { this.name = name; this.isInChat = isInChat; }
+	matches() { return this.isInChat; }
+	scrollIntoView() { scrolled.push(this.name); }
+};
+const rows = ["oldest", "middle", "newest"].map((name) => new Element(name, true));
+rows.forEach((row) => { row.parentElement = { querySelectorAll: () => rows }; });
+const timelineRow = new Element("timeline row", false);
+"""
 
 
 class FakeResponse:
@@ -51,7 +65,9 @@ class TestInjectCrmTabOrderCss(unittest.TestCase):
 	def test_handles_uppercase_head_close_tag(self):
 		response = FakeResponse(body="<HTML><HEAD></HEAD><BODY></BODY></HTML>")
 		inject_crm_assets(response=response, request=SimpleNamespace(path="/crm"))
-		self.assertEqual(response.body, f"<HTML><HEAD>{STYLESHEET_TAG}\n{SCRIPT_TAG}\n</HEAD><BODY></BODY></HTML>")
+		self.assertEqual(
+			response.body, f"<HTML><HEAD>{STYLESHEET_TAG}\n{SCRIPT_TAG}\n</HEAD><BODY></BODY></HTML>"
+		)
 
 	def test_is_idempotent_if_already_injected(self):
 		already = f"<html><head>{STYLESHEET_TAG}{SCRIPT_TAG}</head><body></body></html>"
@@ -131,13 +147,40 @@ class TestInjectCrmTabOrderCss(unittest.TestCase):
 		self.assertIn("order: -2;", css)
 		self.assertIn("order: -1;", css)
 
-	def test_css_keeps_bullet_points_inside_whatsapp_bubble(self):
-		with open(CSS_PATH) as css_file:
-			css = css_file.read()
+	def test_css_shows_bullet_points_inside_whatsapp_bubble(self):
+		# CRM 16.10 puts the messages in a `<ul>` without markers, so the position alone shows nothing.
+		self.assertIn(".activity li {\n\tlist-style: disc inside;\n}", self.read_css())
 
-		self.assertIn(".activity", css)
-		self.assertIn("li", css)
-		self.assertIn("list-style-position: inside;", css)
+	def test_css_gives_the_voice_note_player_a_width(self):
+		# CRM 16.10 draws it 0 pixels wide.
+		self.assertIn(".activity audio {\n\twidth: revert;\n\tmax-width: 100%;\n}", self.read_css())
+
+	def read_css(self):
+		with open(CSS_PATH) as css_file:
+			return css_file.read()
+
+	@unittest.skipUnless(shutil.which("node"), "node is not installed")
+	def test_script_shows_the_newest_message_and_keeps_the_jump_to_a_quote(self):
+		calls = {
+			# CRM sorts its timeline "Newest First" and scrolls to the first row.
+			'rows[0].scrollIntoView({ behavior: "smooth" })': "newest",
+			"rows[0].scrollIntoView()": "newest",
+			# A click on a quote.
+			'rows[0].scrollIntoView({ behavior: "smooth", block: "center" })': "oldest",
+			'rows[1].scrollIntoView({ behavior: "smooth", block: "center" })': "middle",
+			# All other rows.
+			'rows[1].scrollIntoView({ behavior: "smooth" })': "middle",
+			'rows[2].scrollIntoView({ behavior: "smooth" })': "newest",
+			'timelineRow.scrollIntoView({ behavior: "smooth" })': "timeline row",
+		}
+		with open(JS_PATH) as js_file:
+			script = js_file.read()
+		code = "\n".join([FAKE_PAGE, script, *calls, "console.log(JSON.stringify(scrolled))"])
+
+		result = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30)
+
+		self.assertEqual(result.stderr, "")
+		self.assertEqual(json.loads(result.stdout), list(calls.values()))
 
 	def test_script_address_carries_the_version_of_the_shipped_file(self):
 		with open(JS_PATH, "rb") as js_file:
