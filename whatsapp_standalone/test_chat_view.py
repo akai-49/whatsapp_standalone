@@ -354,6 +354,28 @@ class TestGetMessages(ChatTestCase):
 		self.assertEqual(row["file_name"], "")
 		self.assertEqual(row["file_size"], 0)
 
+	def test_file_address_that_crm_16_7_saved_as_text_is_not_shown(self):
+		"""CRM 16.7 saved `message or attach`, so a file without a caption has its address as text."""
+		reply = make_incoming(name="REPLY", creation=at(5), message_id="wamid.R", **reply_to("wamid.T"))
+		for attach in ("/files/a.png", "/private/files/a.png", "https://bucket.example/a.png"):
+			for record in (LEAD, "CRM-LEAD-2"):
+				with self.subTest(attach=attach, record=record):
+					target = make_msg(
+						name="TARGET",
+						message_id="wamid.T",
+						content_type="image",
+						attach=attach,
+						message=attach,
+						reference_name=record,
+					)
+
+					rows = self.get_rows(target, reply)
+
+					self.assertEqual(rows[-1]["reply_message"], "[image]")
+					if record == LEAD:
+						self.assertEqual(rows[0]["message"], "")
+						self.assertEqual(rows[0]["media_url"], attach)
+
 	def test_reactions_of_both_sides(self):
 		target = make_msg(name="TARGET", message_id="wamid.T")
 		customer_before = reaction("👍", "wamid.T", 1)

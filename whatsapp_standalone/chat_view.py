@@ -100,15 +100,12 @@ def get_messages(references: str) -> list[dict]:
 
 	messages = []
 	for doctype, name in pairs:
-		messages += frappe.get_all(
-			MESSAGE_DOCTYPE,
-			filters={
+		messages += _get_rows(
+			{
 				"reference_doctype": doctype,
 				"reference_name": name,
 				"content_type": ["!=", REACTION_CONTENT_TYPE],
-			},
-			fields=MESSAGE_FIELDS,
-			order_by="creation asc",
+			}
 		)
 	messages.sort(key=lambda msg: msg["creation"])
 
@@ -195,6 +192,16 @@ def _parse_references(references: str) -> list[tuple[str, str]]:
 		if not is_pair or not all(part and isinstance(part, str) for part in pair):
 			frappe.throw("Each reference must be a [doctype, docname] pair.")
 	return list(dict.fromkeys(tuple(pair) for pair in pairs))
+
+
+def _get_rows(filters: dict) -> list[dict]:
+	"""Return the `WhatsApp Message` rows that match `filters`, oldest first."""
+	rows = frappe.get_all(MESSAGE_DOCTYPE, filters=filters, fields=MESSAGE_FIELDS, order_by="creation asc")
+	for row in rows:
+		# CRM 16.7 saved the address of a file as its text when the user wrote no caption.
+		if row["attach"] and row["message"] == row["attach"]:
+			row["message"] = None
+	return rows
 
 
 def _to_page_row(msg: dict, file: dict) -> dict:
@@ -475,9 +482,7 @@ def _get_messages_by_id(message_ids: set[str]) -> dict[str, dict]:
 	"""Return the messages with these WhatsApp ids, with the text of their templates."""
 	if not message_ids:
 		return {}
-	rows = frappe.get_all(
-		MESSAGE_DOCTYPE, filters={"message_id": ["in", list(message_ids)]}, fields=MESSAGE_FIELDS
-	)
+	rows = _get_rows({"message_id": ["in", list(message_ids)]})
 	_fill_live_templates(rows)
 	_restore_archived_templates(rows)
 	return {row["message_id"]: row for row in rows}
