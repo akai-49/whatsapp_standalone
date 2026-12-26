@@ -45,7 +45,7 @@ CRM 16.10 draws its WhatsApp chat with the screens of Frappe's own `whatsapp` ap
 | Call of the chat | What this app does |
 |---|---|
 | `crm.api.whatsapp.is_whatsapp_enabled` | Shows the tab when an active `WhatsApp Account` has **Is Default Outgoing**. |
-| `whatsapp.whatsapp.api.messages.get_messages` | Returns the messages of the lead or deal. The page of a deal also asks for its lead. |
+| `whatsapp.whatsapp.api.messages.get_messages` | Returns the messages of the lead or deal. The page of a deal also asks for its lead, and gets those messages if the user may read the lead. |
 | `whatsapp.whatsapp.api.messages.get_conversation` | Returns the account that the chat sends from. |
 | `whatsapp.whatsapp.api.messages.send_message` | Sends a text, a file with a caption, or a reply. |
 | `whatsapp.whatsapp.api.messages.react_to_message` | Sends a reaction, or takes it back. |
@@ -141,7 +141,7 @@ Remove this module and its hook when Frappe CRM creates leads from WhatsApp mess
 - Incoming: `Kai +919535450135 messaged walue.ai on WhatsApp: Hello`.
 - Outgoing, from CRM or the Business app: `<CRM user or account name> sent a WhatsApp message to +919535450135: …`.
 - A reaction: `… reacted 😂 to a WhatsApp message`. A message without text shows its type, for example `[image]`.
-- A deal also shows the messages of its lead. The newest 200 messages are read (`MESSAGE_LIMIT`). Text is plain, on one line, and cut at 300 characters.
+- A deal also shows the messages of its lead, if the user may read the lead. The newest 200 messages are read (`MESSAGE_LIMIT`). Text is plain, on one line, and cut at 300 characters.
 - An error while adding the rows is written to the Error Log as "WhatsApp activity rows failed", and the page still gets CRM's own entries.
 - Limits: the row has the lead icon and no reply buttons, so reply from the WhatsApp tab. A new message shows after the page is refreshed.
 - `custom_crm` overrides the same CRM method, and Frappe uses only one override. When the one of `custom_crm` wins, it calls the `crm_activity_extensions` hook, and `extend_activities` adds the same rows.

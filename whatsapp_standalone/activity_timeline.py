@@ -93,9 +93,9 @@ def _get_rows(name):
 
 	names = [name]
 	if frappe.db.exists(DEAL_DOCTYPE, name):
-		# CRM shows the messages of the lead a deal came from in the deal as well.
+		# CRM shows the history of the lead a deal came from in the deal as well, if the user may read the lead.
 		lead = frappe.db.get_value(DEAL_DOCTYPE, name, "lead")
-		if lead:
+		if lead and frappe.has_permission(LEAD_DOCTYPE, "read", lead):
 			names.append(lead)
 
 	messages = frappe.get_all(

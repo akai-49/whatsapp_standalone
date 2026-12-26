@@ -117,6 +117,18 @@ class TestGetActivities(unittest.TestCase):
 		filters = self.frappe.get_all.call_args.kwargs["filters"]
 		self.assertEqual(filters["reference_name"], ["in", [DEAL, LEAD]])
 
+	def test_deal_rows_leave_out_a_lead_that_the_user_may_not_read(self):
+		"""CRM hides the history of such a lead in its deal."""
+		self.frappe.has_permission.return_value = False
+
+		for read in (get_activities, lambda name: extend_activities(name, [])):
+			with self.subTest(read=read):
+				read(DEAL)
+
+				self.frappe.has_permission.assert_called_with("CRM Lead", "read", LEAD)
+				filters = self.frappe.get_all.call_args.kwargs["filters"]
+				self.assertEqual(filters["reference_name"], ["in", [DEAL]])
+
 	def test_deal_without_a_lead_uses_only_its_own_messages(self):
 		self.frappe.db.get_value.return_value = None
 

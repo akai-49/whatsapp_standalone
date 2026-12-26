@@ -312,16 +312,33 @@ class TestGetMessages(ChatTestCase):
 				self.frappe.get_all.assert_not_called()
 				guard.side_effect = None
 
-	def test_every_record_is_checked_before_the_first_message_is_read(self):
-		def deny_deal(doctype, ptype, doc, throw):
-			if doctype == "CRM Deal":
-				raise frappe.PermissionError
+	def test_deal_without_the_right_to_its_lead(self):
+		"""After a handover a user can have the deal, but not its lead. CRM skips such a lead too."""
+		self.frappe.permissions.has_permission.side_effect = lambda doctype, **kwargs: doctype == "CRM Deal"
+		deal = {"reference_doctype": "CRM Deal", "reference_name": DEAL}
 
-		self.frappe.has_permission.side_effect = deny_deal
+		rows = self.get_rows(
+			make_msg(name="LEAD-1", message="Secret", message_id="wamid.lead"),
+			make_incoming(name="DEAL-1", message_id="wamid.deal", **reply_to("wamid.lead"), **deal),
+			references=(("CRM Deal", DEAL), ("CRM Lead", LEAD)),
+		)
 
-		with self.assertRaises(frappe.PermissionError):
-			self.get_rows(make_msg(), references=(("CRM Lead", LEAD), ("CRM Deal", DEAL)))
-		self.frappe.get_all.assert_not_called()
+		self.assertEqual([row["name"] for row in rows], ["DEAL-1"])
+		self.assertEqual(rows[0]["reply_message"], "")
+		self.frappe.has_permission.assert_called_once_with("CRM Deal", "read", DEAL, throw=True)
+
+	def test_second_record_that_is_gone_or_no_lead_is_left_out(self):
+		self.frappe.db.exists.side_effect = lambda doctype, name: name != LEAD
+
+		for second in (("CRM Lead", LEAD), ("User", SALES_USER)):
+			with self.subTest(second=second):
+				rows = self.get_rows(
+					make_msg(name="DEAL-1", reference_doctype="CRM Deal", reference_name=DEAL),
+					make_msg(name="SECOND-1", reference_doctype=second[0], reference_name=second[1]),
+					references=(("CRM Deal", DEAL), second),
+				)
+
+				self.assertEqual([row["name"] for row in rows], ["DEAL-1"])
 
 	def test_deal_with_its_lead(self):
 		rows = self.get_rows(

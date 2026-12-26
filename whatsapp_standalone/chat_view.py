@@ -90,15 +90,23 @@ def get_messages(references: str) -> list[dict]:
 	"""Return the WhatsApp messages of leads and deals, oldest first, as CRM's chat reads them.
 
 	Args:
-		references: JSON list of `[doctype, docname]` pairs. The page of a deal also names its lead.
+		references: JSON list of `[doctype, docname]` pairs. The first one is the record of the page. The page
+			of a deal also names its lead.
 
 	Raises:
-		frappe.ValidationError: `references` is not such a list, or names another DocType.
-		frappe.PermissionError: the user has no sales role, or may not read one of the records.
+		frappe.ValidationError: `references` is not such a list, or the first record is no lead or deal.
+		frappe.PermissionError: the user has no sales role, or may not read the first record.
 	"""
 	pairs = _parse_references(references)
-	for doctype, name in pairs:
-		check_access(doctype, name)
+	if not pairs:
+		return []
+	check_access(*pairs[0])
+	# A user can have a deal, but not the lead that it came from. CRM skips the history of such a lead too.
+	pairs = pairs[:1] + [
+		(doctype, name)
+		for doctype, name in pairs[1:]
+		if is_in_readable_chat({"reference_doctype": doctype, "reference_name": name})
+	]
 
 	messages = []
 	for doctype, name in pairs:
