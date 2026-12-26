@@ -65,9 +65,12 @@ def _encode_media_path(path: str) -> str:
 
 
 def _resolve_document_filename(attach: str | None, link: str | None) -> str:
-	"""Return the `File.file_name` for an attachment, else the decoded URL basename."""
+	"""Return the `File.file_name` for an attachment, else the decoded URL basename.
+
+	The oldest `File` counts. A customer who sends the document back adds a second one with a random name.
+	"""
 	for candidate in _attachment_candidates(attach):
-		file_name = frappe.db.get_value("File", {"file_url": candidate}, "file_name")
+		file_name = frappe.db.get_value("File", {"file_url": candidate}, "file_name", order_by="creation asc")
 		if file_name:
 			return file_name
 

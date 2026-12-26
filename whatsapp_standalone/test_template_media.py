@@ -5,8 +5,10 @@ from unittest.mock import patch
 
 from whatsapp_standalone.template_media import (
 	WhatsAppMessageTemplateMediaMixin,
+	_resolve_document_filename,
 	populate_template_media,
 )
+from whatsapp_standalone.test_chat_view import FakeTables, at
 
 
 class FakeMessage:
@@ -208,7 +210,7 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 		class ExtendedMessage(WhatsAppMessageTemplateMediaMixin, FakeBaseMessage):
 			pass
 
-		def get_value_with_file(doctype, filters, fieldname=None, as_dict=False):
+		def get_value_with_file(doctype, filters, fieldname=None, as_dict=False, order_by=None):
 			if doctype == "WhatsApp Templates":
 				return "DOCUMENT"
 			if doctype == "File":
@@ -248,7 +250,7 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 		self.assertEqual(filename, "Company Profile 2026.pdf")
 
 		# Fallback to decoded basename when no File record exists
-		def get_value_no_file(doctype, filters, fieldname=None, as_dict=False):
+		def get_value_no_file(doctype, filters, fieldname=None, as_dict=False, order_by=None):
 			if doctype == "WhatsApp Templates":
 				return "DOCUMENT"
 			return None
@@ -260,6 +262,23 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 			"filename"
 		]
 		self.assertEqual(filename_fallback, "Company Profile 2026.pdf")
+
+	def test_document_is_named_after_the_oldest_file_with_its_address(self):
+		# Frappe keeps equal content once. A customer who sends the PDF back adds a second name for it.
+		url = "/files/Company Profile.pdf"
+		tables = FakeTables(
+			{
+				"File": [
+					{"file_url": url, "file_name": "b5b5624113.pdf", "creation": at(2)},
+					{"file_url": url, "file_name": "Company Profile.pdf", "creation": at(1)},
+				]
+			}
+		)
+		self.frappe.db.get_value.side_effect = tables.get_value
+
+		self.assertEqual(
+			_resolve_document_filename("/files/Company%20Profile.pdf", None), "Company Profile.pdf"
+		)
 
 	def test_notify_adds_video_header_when_upstream_omits_it(self):
 		sent_payloads = []

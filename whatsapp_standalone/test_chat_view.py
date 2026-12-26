@@ -142,10 +142,10 @@ class FakeTables(dict):
 			return [row.get(pluck) for row in rows]
 		return [frappe._dict({field: row.get(field) for field in fields}) for row in rows]
 
-	def get_value(self, doctype, filters, fieldname, as_dict=False):
+	def get_value(self, doctype, filters, fieldname, as_dict=False, order_by=None):
 		"""Return a field, or a dict of fields, of the first row that matches a name or a dict of filters."""
 		filters = filters if isinstance(filters, dict) else {"name": filters}
-		rows = self.get_all(doctype, filters, fieldname if as_dict else [fieldname])
+		rows = self.get_all(doctype, filters, fieldname if as_dict else [fieldname], order_by)
 		if not rows:
 			return None
 		return rows[0] if as_dict else rows[0][fieldname]
