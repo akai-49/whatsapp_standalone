@@ -260,9 +260,14 @@ doc_events = {
 	"WhatsApp Message": {
 		"validate": "whatsapp_standalone.incoming_leads.link_outgoing_message",
 		"after_insert": "whatsapp_standalone.incoming_leads.create_lead_for_incoming_message",
-		"on_update": "whatsapp_standalone.chat_view.publish_after_commit",
+		"on_update": [
+			"whatsapp_standalone.chat_view.publish_after_commit",
+			"whatsapp_standalone.reply_alerts.record_interaction",
+		],
 	},
 }
+# `custom_crm` calls this hook, because its own override of `get_activities` can win over the one above.
+crm_activity_extensions = ["whatsapp_standalone.activity_timeline.extend_activities"]
 
 # Records shipped in whatsapp_standalone/fixtures; imported on install-app and every migrate.
 fixtures = [

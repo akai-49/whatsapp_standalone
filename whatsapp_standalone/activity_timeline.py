@@ -76,6 +76,16 @@ def get_activities(name: str):
 	return result
 
 
+def extend_activities(name: str, activities: list) -> list:
+	"""Return the activities of a lead or deal, and after them a row for each of its WhatsApp messages.
+
+	`crm_activity_extensions` hook. `custom_crm` overrides the activities API of CRM too, and only one
+	override of a method runs. When it is the one of `custom_crm`, it calls this hook. It has checked the
+	permission on the record, and it logs an error of this function.
+	"""
+	return [*activities, *_get_rows(name)]
+
+
 def _get_rows(name):
 	"""Return the timeline rows of the WhatsApp messages of a lead, or of a deal and its lead."""
 	if not frappe.db.exists("DocType", MESSAGE_DOCTYPE):

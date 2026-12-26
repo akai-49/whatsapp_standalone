@@ -4,7 +4,8 @@ import re
 import unittest
 from unittest.mock import MagicMock, patch
 
-from whatsapp_standalone.activity_timeline import get_activities
+from whatsapp_standalone import hooks
+from whatsapp_standalone.activity_timeline import extend_activities, get_activities
 
 CRM_ACTIVITIES = "crm.api.activities.get_activities"
 LEAD = "CRM-LEAD-1"
@@ -79,6 +80,20 @@ class TestGetActivities(unittest.TestCase):
 			with self.subTest(result=result):
 				self.crm_result = result
 				self.assertIs(get_activities(LEAD), result)
+
+	# --- next to custom_crm ------------------------------------------------------------
+
+	def test_extend_activities(self):
+		self.assertEqual(
+			hooks.crm_activity_extensions, ["whatsapp_standalone.activity_timeline.extend_activities"]
+		)
+		given = [self.version]
+
+		result = extend_activities(LEAD, given)
+
+		self.assertEqual(given, [self.version])
+		self.assertEqual(result, [self.version, *self.rows()])
+		self.assertEqual(len(result), 2)
 
 	# --- which messages ----------------------------------------------------------------
 
