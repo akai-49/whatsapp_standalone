@@ -38,7 +38,9 @@ class TestPopulateTemplateParams(unittest.TestCase):
 		self.frappe.get_meta.return_value = self.meta
 		self.frappe.get_doc.return_value = self.lead
 
-	def _mock_db(self, sample_values="Asha,Owner", field_names="first_name,lead_owner", full_name="Test Owner"):
+	def _mock_db(
+		self, sample_values="Asha,Owner", field_names="first_name,lead_owner", full_name="Test Owner"
+	):
 		def get_value(doctype, name, fieldname, as_dict=False):
 			if doctype == "WhatsApp Templates":
 				return {"sample_values": sample_values, "field_names": field_names}

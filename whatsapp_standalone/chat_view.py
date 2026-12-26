@@ -46,9 +46,7 @@ _FORMATTER_ENTITIES = (
 	(".", "&#46;"),
 )
 
-_LOCATION_URL_RE = re.compile(
-	rf"(?<!\S)({re.escape(MAPS_BASE_URL)}-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?)(?!\S)"
-)
+_LOCATION_URL_RE = re.compile(rf"(?<!\S)({re.escape(MAPS_BASE_URL)}-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?)(?!\S)")
 
 
 @frappe.whitelist()
@@ -281,9 +279,7 @@ def _decorate_location_links(messages: list[dict]) -> None:
 def _decorate_failure_reasons(messages: list[dict]) -> None:
 	"""Append `failure_reason` under failed messages, escaped for `formatWhatsAppMessage`."""
 	failed_names = [
-		m["name"]
-		for m in messages
-		if isinstance(m, dict) and m.get("status") == "failed" and m.get("name")
+		m["name"] for m in messages if isinstance(m, dict) and m.get("status") == "failed" and m.get("name")
 	]
 	if not failed_names:
 		return

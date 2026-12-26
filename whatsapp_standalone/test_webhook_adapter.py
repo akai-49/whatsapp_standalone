@@ -152,7 +152,9 @@ class TestNormaliseMessage(unittest.TestCase):
 	def test_sticker_without_a_media_id_becomes_the_placeholder(self):
 		for sticker in (None, {}, "bad", {"mime_type": "image/webp"}):
 			with self.subTest(sticker=sticker):
-				out = normalise_message({"from": CUSTOMER, "id": "wamid.S2", "type": "sticker", "sticker": sticker})
+				out = normalise_message(
+					{"from": CUSTOMER, "id": "wamid.S2", "type": "sticker", "sticker": sticker}
+				)
 				self.assertEqual(out["text"]["body"], "[Unsupported message type: sticker]")
 
 	def test_message_without_from_uses_from_user_id(self):
@@ -189,7 +191,12 @@ class TestSplitPayload(unittest.TestCase):
 					"changes": [
 						_messages_change(
 							messages=[
-								{"from": CUSTOMER, "id": "wamid.3", "type": "text", "text": {"body": "Three"}},
+								{
+									"from": CUSTOMER,
+									"id": "wamid.3",
+									"type": "text",
+									"text": {"body": "Three"},
+								},
 								{"from": CUSTOMER, "id": "wamid.4", "type": "text", "text": {"body": "Four"}},
 							]
 						)
@@ -274,7 +281,11 @@ class TestWebhook(unittest.TestCase):
 	def test_upstream_sees_a_frappe_dict_form_dict_so_media_files_can_be_saved(self):
 		# frappe's `File.validate` reads `frappe.form_dict.file_size`; a plain dict raises AttributeError.
 		self.frappe.local.form_dict = _make_payload(
-			[_messages_change(messages=[{"from": CUSTOMER, "id": "wamid.V1", "type": "video", "video": {"id": "m1"}}])]
+			[
+				_messages_change(
+					messages=[{"from": CUSTOMER, "id": "wamid.V1", "type": "video", "video": {"id": "m1"}}]
+				)
+			]
 		)
 		seen = []
 		_frappe_whatsapp_webhook.post.side_effect = lambda: seen.append(self.frappe.local.form_dict)
@@ -366,11 +377,7 @@ class TestWebhook(unittest.TestCase):
 
 	def test_status_for_unknown_message_id_stores_log_and_raises_nothing(self):
 		self.frappe.local.form_dict = _make_payload(
-			[
-				_messages_change(
-					statuses=[{"id": "wamid.UNKNOWN", "status": "delivered"}]
-				)
-			]
+			[_messages_change(statuses=[{"id": "wamid.UNKNOWN", "status": "delivered"}])]
 		)
 		self.frappe.db.exists.return_value = None
 

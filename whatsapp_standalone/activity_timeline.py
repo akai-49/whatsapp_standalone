@@ -121,7 +121,9 @@ def _get_text(message, is_incoming, number, account):
 	"""Return what the row says after the owner's name."""
 	body = _get_body(message.get("message"))
 	if message.get("content_type") == REACTION_TYPE:
-		return f"reacted {body} to a WhatsApp message" if body else "removed a reaction from a WhatsApp message"
+		return (
+			f"reacted {body} to a WhatsApp message" if body else "removed a reaction from a WhatsApp message"
+		)
 
 	if not body:
 		body = f"[{message.get('content_type') or EMPTY_BODY_LABEL_FALLBACK}]"

@@ -121,7 +121,9 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 			"header_type": "IMAGE",
 			"sample": "/files/promo.png",
 		}
-		doc = FakeMessage(type="Outgoing", use_template=0, template="promo-en", attach=None, content_type=None)
+		doc = FakeMessage(
+			type="Outgoing", use_template=0, template="promo-en", attach=None, content_type=None
+		)
 
 		populate_template_media(doc)
 

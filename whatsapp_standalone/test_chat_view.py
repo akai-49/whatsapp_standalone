@@ -3,17 +3,17 @@
 import json
 import types
 import unittest
-from unittest.mock import create_autospec, MagicMock, patch
+from unittest.mock import MagicMock, create_autospec, patch
 
 import frappe
 import frappe.permissions
 
-from whatsapp_standalone.echoes import MAPS_BASE_URL
 from whatsapp_standalone.chat_view import (
 	_has_reference_read_permission,
 	get_whatsapp_messages,
 	publish_after_commit,
 )
+from whatsapp_standalone.echoes import MAPS_BASE_URL
 
 CRM_METHOD = "crm.api.whatsapp.get_whatsapp_messages"
 LEAD = "CRM-LEAD-1"

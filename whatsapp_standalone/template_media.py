@@ -105,7 +105,11 @@ def _apply_header_media_fixes(doc, data: dict) -> None:
 
 	if header_type == "DOCUMENT" and header:
 		for param in header.get("parameters", []):
-			if isinstance(param, dict) and param.get("type") == "document" and isinstance(param.get("document"), dict):
+			if (
+				isinstance(param, dict)
+				and param.get("type") == "document"
+				and isinstance(param.get("document"), dict)
+			):
 				param["document"]["filename"] = _resolve_document_filename(
 					doc.get("attach"),
 					param["document"].get("link"),
@@ -132,7 +136,11 @@ class WhatsAppMessageTemplateMediaMixin:
 
 	def notify(self, data: dict):
 		"""Check Marketing resend cooldown, fix media headers, and delegate to `notify`."""
-		if isinstance(data, dict) and data.get("type") == TEMPLATE_PAYLOAD_TYPE and not self.get("message_id"):
+		if (
+			isinstance(data, dict)
+			and data.get("type") == TEMPLATE_PAYLOAD_TYPE
+			and not self.get("message_id")
+		):
 			check_marketing_resend_allowed(self)
 		_apply_header_media_fixes(self, data)
 		return super().notify(data)

@@ -139,7 +139,9 @@ class TestGetActivities(unittest.TestCase):
 		self.messages = [make_message(type="Outgoing", to="919876543210", owner="Guest")]
 		self.assertEqual(self.rows()[0]["owner"], ACCOUNT)
 
-		self.messages = [make_message(type="Outgoing", to="919876543210", owner="Guest", whatsapp_account=None)]
+		self.messages = [
+			make_message(type="Outgoing", to="919876543210", owner="Guest", whatsapp_account=None)
+		]
 		self.assertEqual(self.rows()[0]["owner"], "WhatsApp")
 
 	def test_reaction_row_shows_the_emoji(self):
