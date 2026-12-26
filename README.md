@@ -82,7 +82,7 @@ CRM 16.10 draws its WhatsApp chat with the screens of Frappe's own `whatsapp` ap
 
 An `after_request` hook (`inject_crm_assets`) adds a stylesheet and a script to the `/crm` page, without a change in `crm`:
 
-- `public/css/crm_whatsapp_tab.css` puts the `WhatsApp` tab right after `Activity`, on desktop and mobile. It also shows the bullets of a list, and gives the player of a voice note its normal width.
+- `public/css/crm_whatsapp_tab.css` puts the `WhatsApp` tab right after `Activity`, on desktop and mobile. It also shows the bullets of a list, and gives the player of a voice note its normal width. These two rules count only in the chat, not in comments or calls.
 - `public/js/crm_whatsapp_chat.js` opens the chat at the newest message when the CRM setting is **Newest First**. CRM alone scrolls to the oldest message then.
 
 Both files depend on the markup of CRM 16.10 (`[role="tablist"]`, `[role="log"]`, `.activity`). Their addresses end with a version from the file content (`?v=...`), because browsers keep site assets for one year. A changed file gets a new address after a deploy.

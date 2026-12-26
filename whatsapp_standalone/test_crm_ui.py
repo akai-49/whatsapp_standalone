@@ -149,11 +149,15 @@ class TestInjectCrmTabOrderCss(unittest.TestCase):
 
 	def test_css_shows_bullet_points_inside_whatsapp_bubble(self):
 		# CRM 16.10 puts the messages in a `<ul>` without markers, so the position alone shows nothing.
-		self.assertIn(".activity li {\n\tlist-style: disc inside;\n}", self.read_css())
+		self.assertIn('[role="log"] li {\n\tlist-style: disc inside;\n}', self.read_css())
 
 	def test_css_gives_the_voice_note_player_a_width(self):
 		# CRM 16.10 draws it 0 pixels wide.
-		self.assertIn(".activity audio {\n\twidth: revert;\n\tmax-width: 100%;\n}", self.read_css())
+		self.assertIn('[role="log"] audio {\n\twidth: revert;\n\tmax-width: 100%;\n}', self.read_css())
+
+	def test_css_leaves_the_other_tabs_alone(self):
+		"""Comments have this class too. A bullet on each `<li>` would hide the numbers of their lists."""
+		self.assertNotIn(".activity", self.read_css())
 
 	def read_css(self):
 		with open(CSS_PATH) as css_file:

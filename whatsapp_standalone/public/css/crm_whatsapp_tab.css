@@ -14,13 +14,15 @@
 	order: -1;
 }
 
+/* The chat is the only part of CRM with the role "log". Comments and calls share its other classes. */
+
 /* Show bullet markers in message bubbles. CRM draws a line of a list as a bare <li>, in a <ul> without markers. */
-.activity li {
+[role="log"] li {
 	list-style: disc inside;
 }
 
 /* Give the player of a voice note the width of the browser. CRM sets 100% of a bubble that has no width of its own. */
-.activity audio {
+[role="log"] audio {
 	width: revert;
 	max-width: 100%;
 }
