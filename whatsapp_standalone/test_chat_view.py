@@ -160,6 +160,8 @@ class FakeTables(dict):
 				matches = value in operand or (value is None and "" in operand)
 			elif operator == "!=":
 				matches = value != operand
+			elif operator == "is":
+				matches = bool(value) == (operand == "set")
 			elif operator == "=":
 				matches = value == operand
 			else:

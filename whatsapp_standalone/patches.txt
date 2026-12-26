@@ -6,3 +6,4 @@
 # Patches added in this section will be executed after doctypes are migrated
 whatsapp_standalone.patches.backfill_message_echoes
 whatsapp_standalone.patches.remove_whatsapp_timeline_entries
+whatsapp_standalone.patches.link_unlinked_messages

@@ -258,6 +258,7 @@ doc_events = {
 	},
 	"Communication": {"before_insert": "whatsapp_standalone.email_linking.link_email_to_lead"},
 	"WhatsApp Message": {
+		"validate": "whatsapp_standalone.incoming_leads.link_outgoing_message",
 		"after_insert": "whatsapp_standalone.incoming_leads.create_lead_for_incoming_message",
 		"on_update": "whatsapp_standalone.chat_view.publish_after_commit",
 	},
