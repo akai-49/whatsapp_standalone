@@ -220,8 +220,10 @@ extend_doctype_class = {
 override_whitelisted_methods = {
 	"crm.api.activities.get_activities": "whatsapp_standalone.activity_timeline.get_activities",
 	"frappe_whatsapp.utils.webhook.webhook": "whatsapp_standalone.webhook_adapter.webhook",
-	"crm.api.whatsapp.get_whatsapp_messages": "whatsapp_standalone.chat_view.get_whatsapp_messages",
 	"frappe_whatsapp.frappe_whatsapp.doctype.whatsapp_templates.whatsapp_templates.fetch": "whatsapp_standalone.template_sync.fetch",
+	# CRM 16.10 draws its chat with the screens of Frappe's own `whatsapp` app, and calls the methods of
+	# that app. These entries answer the calls from `frappe_whatsapp`. Do not install both apps on a site.
+	"whatsapp.whatsapp.api.messages.get_messages": "whatsapp_standalone.chat_view.get_messages",
 }
 #
 # each overriding function accepts a `data` argument;
