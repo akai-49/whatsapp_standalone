@@ -20,14 +20,13 @@ from whatsapp_standalone.chat_view import (
 	get_template_buttons,
 	has_reference_read_permission,
 )
-from whatsapp_standalone.media_files import get_readable_file
+from whatsapp_standalone.media_files import FILE_CONTENT_TYPES, get_readable_file
 from whatsapp_standalone.template_params import get_field_names, get_field_values
 
 ACCOUNT_DOCTYPE = "WhatsApp Account"
 ACTIVE_STATUS = "Active"
 APPROVED_STATUS = "APPROVED"
 TEXT_CONTENT_TYPE = "text"
-FILE_CONTENT_TYPES = ("image", "video", "audio", "document")
 
 
 @frappe.whitelist()

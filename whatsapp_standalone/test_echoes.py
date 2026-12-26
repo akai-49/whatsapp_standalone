@@ -249,6 +249,24 @@ class TestSyncMessageEchoes(unittest.TestCase):
 				self.assertTrue(doc.attach.startswith("/files/"))
 
 	@patch("whatsapp_standalone.echoes.requests.get")
+	def test_echo_file_is_private(self, mock_get):
+		meta_resp = MagicMock(status_code=200)
+		meta_resp.json.return_value = {"url": "https://cdn.example/media", "mime_type": "application/pdf"}
+		mock_get.side_effect = [meta_resp, MagicMock(status_code=200, content=b"pdf")]
+		files = []
+
+		def get_doc_side_effect(arg, name=None):
+			if isinstance(arg, dict) and arg["doctype"] == "File":
+				files.append(arg)
+			return MagicMock()
+
+		self.frappe.get_doc.side_effect = get_doc_side_effect
+		echo = {"to": CUSTOMER, "id": "wamid.D", "type": "document", "document": {"id": "media-d"}}
+		sync_message_echoes(make_log([echo]))
+
+		self.assertEqual([file["is_private"] for file in files], [1])
+
+	@patch("whatsapp_standalone.echoes.requests.get")
 	def test_sticker_echo_is_saved_as_an_image_with_its_file(self, mock_get):
 		account_doc = MagicMock(url="https://graph.facebook.com", version="v21.0")
 		account_doc.get_password.return_value = "secret-token"

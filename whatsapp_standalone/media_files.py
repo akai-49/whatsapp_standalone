@@ -1,25 +1,46 @@
-"""Files of WhatsApp messages: their names, and who may send them.
+"""Files of WhatsApp messages: their names, who may read them, and how a private file is sent.
 
 Upstream `frappe_whatsapp` builds attachment names from the MIME type verbatim, so voice
 notes with `audio/ogg; codecs=opus` are saved as `<id>.ogg; codecs=opus` and served as
-`application/octet-stream` instead of `audio/ogg`.
+`application/octet-stream` instead of `audio/ogg`. It also saves received files as public ones, and
+sends every file as a link, which Meta cannot open for a private file.
+
+Frappe loads this module for every `File`, so it must not import an app that a site can lack.
 """
 
+import mimetypes
 import re
 
 import frappe
+import requests
+
+from whatsapp_standalone.echoes import REQUEST_TIMEOUT_SECONDS
+
+MESSAGE_DOCTYPE = "WhatsApp Message"
+FILE_CONTENT_TYPES = ("image", "video", "audio", "document")
+PUBLIC_URL_PREFIXES = ("/files/", "http://", "https://")
+UNKNOWN_MIME_TYPE = "application/octet-stream"
 
 _TRAILING_CODECS_RE = re.compile(r"(\.[A-Za-z0-9]+)\s*;\s*codecs=[\"']?[A-Za-z0-9._, -]+[\"']?\s*$")
 
 
 class WhatsAppMediaFileMixin:
-	"""Strip trailing MIME `codecs` parameters from `WhatsApp Message` File names."""
+	"""Clean the names of `WhatsApp Message` files, and keep the files of customers private."""
 
 	def before_insert(self):
-		"""Normalize `self.file_name` before `File.before_insert` writes content to disk."""
-		if self.attached_to_doctype == "WhatsApp Message" and self.file_name:
-			self.file_name = _TRAILING_CODECS_RE.sub(r"\1", self.file_name)
+		"""Set `file_name` and `is_private` before `File.before_insert` writes the content to disk."""
+		if self.attached_to_doctype == MESSAGE_DOCTYPE:
+			if self.file_name:
+				self.file_name = _TRAILING_CODECS_RE.sub(r"\1", self.file_name)
+			if self._is_received():
+				self.is_private = 1
 		super().before_insert()
+
+	def _is_received(self) -> bool:
+		"""Return True if this is the content of a file that a customer sent."""
+		if not self.content or self.file_url:
+			return False
+		return frappe.db.get_value(MESSAGE_DOCTYPE, self.attached_to_name, "type") == "Incoming"
 
 
 def get_readable_file(file_url: str):
@@ -32,3 +53,50 @@ def get_readable_file(file_url: str):
 		if frappe.has_permission("File", "read", name):
 			return frappe.get_doc("File", name)
 	frappe.throw(f"No File found for attachment '{file_url}'.", frappe.DoesNotExistError)
+
+
+def send_private_media_by_id(doc, data: dict) -> None:
+	"""Upload the private file of a message to Meta, and replace its link in `data` with the media id.
+
+	Args:
+		doc: the outgoing `WhatsApp Message`.
+		data: the message that `frappe_whatsapp` is about to send. A public file, a template or a text
+			stays as it is.
+
+	Raises:
+		frappe.DoesNotExistError: the user may not read the file.
+		frappe.ValidationError: Meta does not take the file.
+	"""
+	kind = data.get("type")
+	attach = doc.get("attach")
+	if kind not in FILE_CONTENT_TYPES or not attach or attach.startswith(PUBLIC_URL_PREFIXES):
+		return
+
+	file_doc = get_readable_file(attach)
+	media = {"id": _upload_to_meta(file_doc, doc.whatsapp_account)}
+	if kind == "document":
+		media["filename"] = file_doc.file_name
+	if caption := data[kind].get("caption"):
+		media["caption"] = caption
+	data[kind] = media
+
+
+def _upload_to_meta(file_doc, account: str) -> str:
+	"""Upload a `File` with the token of a `WhatsApp Account`, and return its media id."""
+	account_doc = frappe.get_doc("WhatsApp Account", account)
+	mime_type = mimetypes.guess_type(file_doc.file_name)[0] or UNKNOWN_MIME_TYPE
+	response = requests.post(
+		f"{account_doc.url}/{account_doc.version}/{account_doc.phone_id}/media",
+		headers={"Authorization": f"Bearer {account_doc.get_password('token')}"},
+		data={"messaging_product": "whatsapp", "type": mime_type},
+		files={"file": (file_doc.file_name, file_doc.get_content(encodings=[]), mime_type)},
+		timeout=REQUEST_TIMEOUT_SECONDS,
+	)
+	try:
+		answer = response.json()
+	except ValueError:
+		answer = {}
+	if not answer.get("id"):
+		reason = answer.get("error", {}).get("message")
+		frappe.throw(reason or f"WhatsApp did not take the file (HTTP {response.status_code}).")
+	return answer["id"]

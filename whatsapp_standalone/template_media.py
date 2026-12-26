@@ -13,6 +13,7 @@ from urllib.parse import quote, unquote, urlparse
 import frappe
 
 from whatsapp_standalone.delivery_errors import check_marketing_resend_allowed
+from whatsapp_standalone.media_files import send_private_media_by_id
 from whatsapp_standalone.template_params import populate_template_params
 
 OUTGOING_TYPE = "Outgoing"
@@ -138,7 +139,7 @@ class WhatsAppMessageTemplateMediaMixin:
 		super().before_insert()
 
 	def notify(self, data: dict):
-		"""Check Marketing resend cooldown, fix media headers, and delegate to `notify`."""
+		"""Check Marketing resend cooldown, fix media headers, upload private files, and delegate to `notify`."""
 		if (
 			isinstance(data, dict)
 			and data.get("type") == TEMPLATE_PAYLOAD_TYPE
@@ -146,4 +147,5 @@ class WhatsAppMessageTemplateMediaMixin:
 		):
 			check_marketing_resend_allowed(self)
 		_apply_header_media_fixes(self, data)
+		send_private_media_by_id(self, data)
 		return super().notify(data)
