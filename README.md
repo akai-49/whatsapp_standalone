@@ -156,8 +156,8 @@ Overrides `crm.api.whatsapp.get_whatsapp_messages` via `override_whitelisted_met
 
 ### Tests
 
-The tests use stub modules, so no site is needed. Run them from the bench directory (the folder that holds `apps/` and `env/`):
+The tests mock `frappe` and Meta, so no site is needed. This command runs all of them. Run it from the bench directory (the folder that holds `apps/` and `env/`):
 
 ```bash
-env/bin/python -m unittest whatsapp_standalone.test_crm_ui whatsapp_standalone.test_echoes whatsapp_standalone.test_incoming_leads whatsapp_standalone.test_email_linking whatsapp_standalone.test_activity_timeline whatsapp_standalone.patches.test_remove_whatsapp_timeline_entries whatsapp_standalone.test_fixtures whatsapp_standalone.test_template_media whatsapp_standalone.test_webhook_adapter whatsapp_standalone.test_template_params whatsapp_standalone.test_chat_view whatsapp_standalone.test_delivery_errors whatsapp_standalone.test_indexes whatsapp_standalone.test_media_files whatsapp_standalone.test_template_sync
+env/bin/python -m unittest discover -s apps/whatsapp_standalone/whatsapp_standalone -t apps/whatsapp_standalone -p 'test_*.py'
 ```

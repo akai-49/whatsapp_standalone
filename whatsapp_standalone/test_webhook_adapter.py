@@ -1,25 +1,11 @@
-"""Tests for the WhatsApp webhook adapter. `frappe` and `frappe_whatsapp` are mocked."""
+"""Tests for the WhatsApp webhook adapter. `frappe` and the upstream webhook are mocked."""
 
 import json
-import sys
-import types
 import unittest
 from unittest.mock import MagicMock, patch
 
 import frappe
-
-# Stub frappe_whatsapp.utils.webhook before importing webhook_adapter so tests run without a site.
-_frappe_whatsapp_mod = types.ModuleType("frappe_whatsapp")
-_frappe_whatsapp_utils = types.ModuleType("frappe_whatsapp.utils")
-_frappe_whatsapp_webhook = types.ModuleType("frappe_whatsapp.utils.webhook")
-_frappe_whatsapp_webhook.get = MagicMock(return_value="GET-OK")
-_frappe_whatsapp_webhook.post = MagicMock(return_value=None)
-_frappe_whatsapp_utils.webhook = _frappe_whatsapp_webhook
-_frappe_whatsapp_mod.utils = _frappe_whatsapp_utils
-
-sys.modules.setdefault("frappe_whatsapp", _frappe_whatsapp_mod)
-sys.modules.setdefault("frappe_whatsapp.utils", _frappe_whatsapp_utils)
-sys.modules.setdefault("frappe_whatsapp.utils.webhook", _frappe_whatsapp_webhook)
+from frappe_whatsapp.utils import webhook as _frappe_whatsapp_webhook
 
 from whatsapp_standalone.activity_timeline import _build_row
 from whatsapp_standalone.echoes import MAPS_BASE_URL
@@ -224,11 +210,10 @@ class TestWebhook(unittest.TestCase):
 		self.frappe.get_traceback.return_value = "traceback"
 		self.frappe.get_doc.side_effect = lambda values: MagicMock(values=values)
 
-		_frappe_whatsapp_webhook.get.reset_mock()
-		_frappe_whatsapp_webhook.get.side_effect = None
-		_frappe_whatsapp_webhook.get.return_value = "GET-OK"
-		_frappe_whatsapp_webhook.post.reset_mock()
-		_frappe_whatsapp_webhook.post.side_effect = None
+		for name, result in (("get", "GET-OK"), ("post", None)):
+			upstream_patcher = patch.object(_frappe_whatsapp_webhook, name, return_value=result)
+			upstream_patcher.start()
+			self.addCleanup(upstream_patcher.stop)
 
 	def test_get_verification_passes_through_unchanged(self):
 		self.frappe.request.method = "GET"
