@@ -2,7 +2,7 @@
 
 `frappe_whatsapp` requires `doc.attach` (and `doc.content_type`) to be set when sending a
 template with an IMAGE, VIDEO, or DOCUMENT header, even when the template already defines a
-`sample` file. Frappe CRM's `send_whatsapp_template` does not pass `attach`, so outgoing
+`sample` file. The chat (`chat_send.send_template`) does not pass `attach`, so outgoing
 template messages fail with Meta #132012 unless `attach` is filled from `template.sample`
 before `WhatsAppMessage.before_insert` sends the request.
 """
