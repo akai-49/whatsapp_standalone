@@ -11,6 +11,7 @@ import os
 from urllib.parse import quote, unquote, urlparse
 
 import frappe
+import requests
 
 from whatsapp_standalone.delivery_errors import check_marketing_resend_allowed
 from whatsapp_standalone.media_files import send_private_media_by_id
@@ -20,6 +21,7 @@ OUTGOING_TYPE = "Outgoing"
 TEMPLATE_PAYLOAD_TYPE = "template"
 MEDIA_HEADER_TYPES = ("IMAGE", "VIDEO", "DOCUMENT")
 DEFAULT_DOCUMENT_FILENAME = "document.pdf"
+ERROR_TITLE = "WhatsApp send failed"
 
 
 def populate_template_media(doc, method=None):
@@ -139,7 +141,12 @@ class WhatsAppMessageTemplateMediaMixin:
 		super().before_insert()
 
 	def notify(self, data: dict):
-		"""Check Marketing resend cooldown, fix media headers, upload private files, and delegate to `notify`."""
+		"""Check Marketing resend cooldown, fix media headers, upload private files, and delegate to `notify`.
+
+		Raises:
+			frappe.ValidationError: Meta refuses the message, or does not answer. The second one is also in the
+				Error Log.
+		"""
 		if (
 			isinstance(data, dict)
 			and data.get("type") == TEMPLATE_PAYLOAD_TYPE
@@ -147,5 +154,13 @@ class WhatsAppMessageTemplateMediaMixin:
 		):
 			check_marketing_resend_allowed(self)
 		_apply_header_media_fixes(self, data)
-		send_private_media_by_id(self, data)
-		return super().notify(data)
+
+		# `frappe_whatsapp` takes the reason of an error from the last answer of Meta. Without one, or with a
+		# page of a proxy, it stops with a Python error, and the user would read that one.
+		frappe.flags.integration_request = None
+		try:
+			send_private_media_by_id(self, data)
+			return super().notify(data)
+		except (AttributeError, ValueError, requests.RequestException):
+			frappe.log_error(title=ERROR_TITLE, message=frappe.get_traceback())
+			frappe.throw("WhatsApp did not answer. Try again later.")

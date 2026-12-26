@@ -185,9 +185,9 @@ class FakeTables(dict):
 		return True
 
 
-def fake_throw(message, exc=frappe.ValidationError, **kwargs):
+def fake_throw(msg, exc=frappe.ValidationError, **kwargs):
 	"""Raise like `frappe.throw`, which needs a site."""
-	raise exc(message)
+	raise exc(msg)
 
 
 class ChatTestCase(unittest.TestCase):

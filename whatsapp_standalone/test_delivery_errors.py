@@ -244,6 +244,7 @@ class TestMixinResendCheck(unittest.TestCase):
 		with (
 			patch("whatsapp_standalone.template_media.check_marketing_resend_allowed") as mock_check,
 			patch("whatsapp_standalone.template_media._apply_header_media_fixes"),
+			patch("whatsapp_standalone.template_media.frappe"),
 		):
 			doc_no_id = self.Extended(type="Outgoing", template="promo_tpl", to=CUSTOMER, message_id=None)
 			doc_no_id.notify({"type": "template", "template": {}})

@@ -165,6 +165,9 @@ class TestSendPrivateMediaById(FileTestCase):
 		self.post = patcher.start()
 		self.addCleanup(patcher.stop)
 		self.answer(200, {"id": "MEDIA-1"})
+		patcher = patch("whatsapp_standalone.template_media.frappe", self.frappe)
+		patcher.start()
+		self.addCleanup(patcher.stop)
 
 		self.tables["File"] = [
 			{"name": "PDF", "file_url": self.PDF_URL, "creation": at(0), "file_name": "Offer.pdf"},
@@ -283,11 +286,14 @@ class TestSendPrivateMediaById(FileTestCase):
 				self.assertEqual(message.sent, [])
 
 	def test_no_answer_from_meta(self):
-		self.post.side_effect = requests.Timeout("Read timed out")
+		"""The text of the error has the address of the account, which tells the user nothing."""
+		self.post.side_effect = requests.Timeout("graph.example/v24.0/PHONE-1/media: Read timed out")
 		message = _Message(self.PDF_URL)
 
-		with self.assertRaises(requests.Timeout):
+		with self.assertRaises(frappe.ValidationError) as raised:
 			message.notify({"type": "document", "document": {"link": "x"}})
+		self.assertEqual(str(raised.exception), "WhatsApp did not answer. Try again later.")
+		self.frappe.log_error.assert_called_once()
 		self.assertEqual(message.sent, [])
 
 
