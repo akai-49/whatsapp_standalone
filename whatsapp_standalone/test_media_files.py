@@ -16,7 +16,7 @@ from whatsapp_standalone.media_files import (
 	send_private_media_by_id,
 )
 from whatsapp_standalone.template_media import WhatsAppMessageTemplateMediaMixin
-from whatsapp_standalone.test_chat_view import FakeTables, at, fake_throw
+from whatsapp_standalone.test_chat_view import SALES_USER, FakeTables, at, fake_throw
 
 
 class _BaseFile:
@@ -297,14 +297,22 @@ class TestGetReadableFile(FileTestCase):
 	def setUp(self):
 		super().setUp()
 		self.tables["File"] = [
-			{"name": "copy", "file_url": self.URL, "creation": at(2)},
-			{"name": "original", "file_url": self.URL, "creation": at(1)},
-			{"name": "other", "file_url": "/private/files/y.pdf", "creation": at(0)},
+			{"name": "copy", "file_url": self.URL, "owner": "Guest", "creation": at(4)},
+			{"name": "renamed", "file_url": self.URL, "owner": SALES_USER, "creation": at(3)},
+			{"name": "draft", "file_url": self.URL, "owner": SALES_USER, "creation": at(2)},
+			{"name": "original", "file_url": self.URL, "owner": "Administrator", "creation": at(1)},
+			{"name": "other", "file_url": "/private/files/y.pdf", "owner": SALES_USER, "creation": at(5)},
 		]
 		self.frappe.get_doc.side_effect = lambda doctype, name: (doctype, name)
-		self.readable = {"copy", "original", "other"}
+		self.readable = {"copy", "renamed", "draft", "original", "other"}
 
-	def test_the_oldest_readable_file_is_used(self):
+	def test_the_last_upload_of_the_user_is_used(self):
+		"""Frappe gives a renamed file the address of the first one. The customer must see the new name."""
+		self.frappe.session.user = SALES_USER
+		self.assertEqual(get_readable_file(self.URL), ("File", "renamed"))
+
+	def test_without_an_upload_of_the_user_the_oldest_readable_file_is_used(self):
+		self.frappe.session.user = "colleague@example.com"
 		self.assertEqual(get_readable_file(self.URL), ("File", "original"))
 
 		self.readable = {"copy"}

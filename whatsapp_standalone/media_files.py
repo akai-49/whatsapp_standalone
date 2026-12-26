@@ -43,15 +43,32 @@ class WhatsAppMediaFileMixin:
 		return frappe.db.get_value(MESSAGE_DOCTYPE, self.attached_to_name, "type") == "Incoming"
 
 
+def put_last_upload_first(files: list[dict], user: str) -> list[dict]:
+	"""Return the `File` rows of one address, with the one that gives the file its name first.
+
+	Frappe gives files with the same content one address, but each row keeps its own name. The last upload of
+	the sender has the name that they chose. Without one the oldest row counts, because a file that a
+	customer sends back gets a random name.
+
+	Args:
+		files: rows with their `owner`, the oldest first.
+		user: the sender.
+	"""
+	return [file for file in files if file["owner"] == user][-1:] + files
+
+
 def get_readable_file(file_url: str):
-	"""Return the oldest `File` with this address that the user may read.
+	"""Return the `File` with this address that the user uploaded last, else the oldest one they may read.
 
 	Raises:
 		frappe.DoesNotExistError: there is none. The text does not tell a missing file from a secret one.
 	"""
-	for name in frappe.get_all("File", filters={"file_url": file_url}, pluck="name", order_by="creation asc"):
-		if frappe.has_permission("File", "read", name):
-			return frappe.get_doc("File", name)
+	files = frappe.get_all(
+		"File", filters={"file_url": file_url}, fields=["name", "owner"], order_by="creation asc"
+	)
+	for file in put_last_upload_first(files, frappe.session.user):
+		if frappe.has_permission("File", "read", file["name"]):
+			return frappe.get_doc("File", file["name"])
 	frappe.throw(f"No File found for attachment '{file_url}'.", frappe.DoesNotExistError)
 
 

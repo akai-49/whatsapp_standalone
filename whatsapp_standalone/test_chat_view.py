@@ -20,6 +20,7 @@ from whatsapp_standalone.echoes import MAPS_BASE_URL
 LEAD = "CRM-LEAD-1"
 DEAL = "CRM-DEAL-1"
 SECRET_DEAL = "CRM-DEAL-SECRET"
+SALES_USER = "sales@example.com"
 CUSTOMER = "919876543210"
 OTHER_CUSTOMER = "919876599999"
 
@@ -64,6 +65,7 @@ def make_msg(**extra):
 	base = {
 		"name": "MSG-1",
 		"creation": at(0),
+		"owner": SALES_USER,
 		"type": "Outgoing",
 		"to": CUSTOMER,
 		"from": None,
@@ -107,6 +109,18 @@ def make_template(**extra):
 		"header": None,
 		"header_type": None,
 		"footer": None,
+	}
+	return {**base, **extra}
+
+
+def make_file(file_url, **extra):
+	"""A `File` row that the sales user uploaded."""
+	base = {
+		"file_url": file_url,
+		"file_name": "x.pdf",
+		"file_size": 1,
+		"owner": SALES_USER,
+		"creation": at(1),
 	}
 	return {**base, **extra}
 
@@ -330,8 +344,8 @@ class TestGetMessages(ChatTestCase):
 			"document": "application/octet-stream",
 		}
 		self.tables["File"] = [
-			{"file_url": "/files/My Offer.pdf", "file_name": "Copy.pdf", "file_size": 9, "creation": at(9)},
-			{"file_url": "/files/My Offer.pdf", "file_name": "Offer.pdf", "file_size": 5, "creation": at(1)},
+			make_file("/files/My Offer.pdf", file_name="Copy.pdf", file_size=9, creation=at(9)),
+			make_file("/files/My Offer.pdf", file_name="Offer.pdf", file_size=5, creation=at(1)),
 		]
 		for content_type, mime_type in mime_types.items():
 			for attach in ("/files/My Offer.pdf", "/files/My%20Offer.pdf"):
@@ -343,6 +357,30 @@ class TestGetMessages(ChatTestCase):
 					self.assertEqual(row["file_name"], "Offer.pdf")
 					self.assertEqual(row["file_size"], 5)
 					self.assertEqual(row["message"], "")
+
+	def test_sent_file_has_the_name_that_the_sender_gave_it(self):
+		"""Files with the same content have one address. The customer got the last name before the send."""
+		url = "/private/files/Draft.pdf"
+		self.tables["File"] = [
+			make_file(url, file_name="First upload.pdf", owner="Administrator", creation=at(0)),
+			make_file(url, file_name="Draft.pdf", creation=at(1)),
+			make_file(url, file_name="Offer.pdf", creation=at(2)),
+			make_file(url, file_name="9c1f.pdf", owner="Guest", creation=at(3)),
+			make_file(url, file_name="Later.pdf", creation=at(5)),
+		]
+		cases = (
+			("Offer.pdf", make_msg(creation=at(4))),
+			("Offer.pdf", make_msg(creation=at(2))),
+			("Later.pdf", make_msg(creation=at(6))),
+			("First upload.pdf", make_msg(creation=at(4), owner="colleague@example.com")),
+			# The file of a message from the phone app is saved after the message.
+			("First upload.pdf", make_msg(creation=datetime(2026, 12, 1), owner="Guest")),
+			("First upload.pdf", make_incoming(creation=at(4), owner="Guest")),
+		)
+		for file_name, msg in cases:
+			with self.subTest(file_name=file_name, creation=msg["creation"], owner=msg["owner"]):
+				row = self.get_row({**msg, "content_type": "document", "attach": url})
+				self.assertEqual(row["file_name"], file_name)
 
 	def test_media_message_without_file(self):
 		for attach in (None, "", "javascript:alert(1)"):
@@ -600,12 +638,15 @@ class TestGetMessages(ChatTestCase):
 	def test_document_header_link(self):
 		self.tables["WhatsApp Templates"] = [make_template(header_type="DOCUMENT")]
 		attach = "/files/My_File *~` - 1.pdf"
+		# `template_media.py` sends the name of the oldest file, so the chat shows that one.
 		self.tables["File"] = [
-			{"file_url": attach, "file_name": "My_File *~` - 1.pdf", "file_size": 1, "creation": at(1)}
+			make_file(attach, file_name="My_File *~` - 1.pdf", creation=at(1)),
+			make_file(attach, file_name="Later.pdf", creation=at(2)),
 		]
 
-		text = self.get_row(make_template_msg(attach=attach))["template"]
+		text = self.get_row(make_template_msg(attach=attach, creation=at(3)))["template"]
 
+		self.assertNotIn("Later", text)
 		self.assertTrue(text.startswith("<a "), text)
 		self.assertTrue(text.endswith("Welcome text"))
 		self.assertIn(" download ", text)
@@ -620,9 +661,7 @@ class TestGetMessages(ChatTestCase):
 	def test_document_header_escapes_html_in_the_file_name(self):
 		self.tables["WhatsApp Templates"] = [make_template(header_type="DOCUMENT")]
 		name = "<script>alert(1)</script>.pdf"
-		self.tables["File"] = [
-			{"file_url": "/files/safe.pdf", "file_name": name, "file_size": 1, "creation": at(1)}
-		]
+		self.tables["File"] = [make_file("/files/safe.pdf", file_name=name)]
 
 		text = self.get_row(make_template_msg(attach="/files/safe.pdf"))["template"]
 

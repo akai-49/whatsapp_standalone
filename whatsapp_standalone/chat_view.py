@@ -15,6 +15,7 @@ import frappe
 import frappe.permissions
 
 from whatsapp_standalone.echoes import MAPS_BASE_URL
+from whatsapp_standalone.media_files import put_last_upload_first
 from whatsapp_standalone.template_archive import (
 	ARCHIVE_DOCTYPE,
 	SNAPSHOT_FIELD,
@@ -37,6 +38,7 @@ ERROR_TITLE = "WhatsApp chat view decoration failed"
 MESSAGE_FIELDS = [
 	"name",
 	"creation",
+	"owner",
 	"type",
 	"to",
 	"from",
@@ -122,7 +124,7 @@ def get_messages(references: str) -> list[dict]:
 	except Exception:
 		frappe.log_error(title=ERROR_TITLE, message=frappe.get_traceback())
 
-	return [_to_page_row(msg, files.get(msg["attach"], {})) for msg in messages]
+	return [_to_page_row(msg, files.get(msg["name"], {})) for msg in messages]
 
 
 def check_access(doctype: str | None, name: str | None) -> None:
@@ -311,21 +313,35 @@ def _fill_template(msg: dict, template: dict, buttons: list[dict]) -> None:
 
 
 def _get_files(messages: list[dict]) -> dict[str, dict]:
-	"""Return the oldest `File` row of each attachment, or an empty dict, by the address in `attach`."""
+	"""Return the `File` row of each message that has one, by the name of the message."""
 	# `attach` of a template is percent-encoded, `File.file_url` is not.
-	decoded = {msg["attach"]: unquote(msg["attach"]) for msg in messages if msg["attach"]}
-	if not decoded:
+	urls = {url for msg in messages if msg["attach"] for url in (msg["attach"], unquote(msg["attach"]))}
+	if not urls:
 		return {}
 
-	files = {}
+	rows = {}
 	for row in frappe.get_all(
 		FILE_DOCTYPE,
-		filters={"file_url": ["in", list({*decoded, *decoded.values()})]},
-		fields=["file_url", "file_name", "file_size"],
+		filters={"file_url": ["in", list(urls)]},
+		fields=["file_url", "file_name", "file_size", "owner", "creation"],
 		order_by="creation asc",
 	):
-		files.setdefault(row["file_url"], row)
-	return {attach: files.get(attach) or files.get(url, {}) for attach, url in decoded.items()}
+		rows.setdefault(row["file_url"], []).append(row)
+
+	files = {}
+	for msg in messages:
+		attach = msg["attach"] or ""
+		if found := rows.get(attach) or rows.get(unquote(attach)):
+			files[msg["name"]] = _pick_file(msg, found)
+	return files
+
+
+def _pick_file(msg: dict, files: list[dict]) -> dict:
+	"""Return the row of `files`, the oldest first, that has the name the customer knows."""
+	if msg["type"] == "Outgoing" and msg["message_type"] != TEMPLATE_MESSAGE_TYPE:
+		uploaded_before = [file for file in files if file["creation"] <= msg["creation"]]
+		files = put_last_upload_first(uploaded_before, msg["owner"]) or files
+	return files[0]
 
 
 def _decorate_template_media(messages: list[dict], files: dict[str, dict]) -> None:
@@ -334,7 +350,7 @@ def _decorate_template_media(messages: list[dict], files: dict[str, dict]) -> No
 		attach = msg["attach"]
 		if msg["message_type"] != TEMPLATE_MESSAGE_TYPE or not _is_safe_url(attach):
 			continue
-		file_name = files.get(attach, {}).get("file_name") or _get_basename(attach)
+		file_name = files.get(msg["name"], {}).get("file_name") or _get_basename(attach)
 		header_html = _build_media_header_html(_resolve_header_media_type(msg), attach, file_name)
 		msg["body"] = f"{header_html}{msg.get('body') or ''}"
 
