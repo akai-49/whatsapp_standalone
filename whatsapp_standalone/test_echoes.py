@@ -2,8 +2,8 @@
 
 import json
 import types
-from datetime import datetime
 import unittest
+from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 from whatsapp_standalone.echoes import MAPS_BASE_URL, format_contacts, sync_message_echoes
@@ -97,7 +97,12 @@ class TestSyncMessageEchoes(unittest.TestCase):
 		self.assertEqual(kwargs, {"update_modified": False})
 
 	def test_reaction_echo_points_at_the_reacted_message(self):
-		echo = {"to": CUSTOMER, "id": "wamid.R", "type": "reaction", "reaction": {"message_id": "wamid.X", "emoji": "👍"}}
+		echo = {
+			"to": CUSTOMER,
+			"id": "wamid.R",
+			"type": "reaction",
+			"reaction": {"message_id": "wamid.X", "emoji": "👍"},
+		}
 
 		sync_message_echoes(make_log([echo]))
 
@@ -107,7 +112,12 @@ class TestSyncMessageEchoes(unittest.TestCase):
 		self.assertEqual(saved["reply_to_message_id"], "wamid.X")
 
 	def test_removed_reaction_echo_without_emoji_saves_empty_message(self):
-		echo = {"to": CUSTOMER, "id": "wamid.R_REM", "type": "reaction", "reaction": {"message_id": "wamid.X"}}
+		echo = {
+			"to": CUSTOMER,
+			"id": "wamid.R_REM",
+			"type": "reaction",
+			"reaction": {"message_id": "wamid.X"},
+		}
 
 		sync_message_echoes(make_log([echo]))
 
@@ -239,6 +249,24 @@ class TestSyncMessageEchoes(unittest.TestCase):
 				self.assertTrue(doc.attach.startswith("/files/"))
 
 	@patch("whatsapp_standalone.echoes.requests.get")
+	def test_echo_file_is_private(self, mock_get):
+		meta_resp = MagicMock(status_code=200)
+		meta_resp.json.return_value = {"url": "https://cdn.example/media", "mime_type": "application/pdf"}
+		mock_get.side_effect = [meta_resp, MagicMock(status_code=200, content=b"pdf")]
+		files = []
+
+		def get_doc_side_effect(arg, name=None):
+			if isinstance(arg, dict) and arg["doctype"] == "File":
+				files.append(arg)
+			return MagicMock()
+
+		self.frappe.get_doc.side_effect = get_doc_side_effect
+		echo = {"to": CUSTOMER, "id": "wamid.D", "type": "document", "document": {"id": "media-d"}}
+		sync_message_echoes(make_log([echo]))
+
+		self.assertEqual([file["is_private"] for file in files], [1])
+
+	@patch("whatsapp_standalone.echoes.requests.get")
 	def test_sticker_echo_is_saved_as_an_image_with_its_file(self, mock_get):
 		account_doc = MagicMock(url="https://graph.facebook.com", version="v21.0")
 		account_doc.get_password.return_value = "secret-token"
@@ -272,8 +300,15 @@ class TestSyncMessageEchoes(unittest.TestCase):
 		self.assertEqual(saved[0].attach, "/files/st123.webp")
 
 	def test_location_echo_is_saved_as_text_with_a_map_link(self):
-		location = {"latitude": -33.5, "longitude": 151.25, "name": "Office - Annex", "address": "Test Street"}
-		sync_message_echoes(make_log([{"to": CUSTOMER, "id": "wamid.LOC", "type": "location", "location": location}]))
+		location = {
+			"latitude": -33.5,
+			"longitude": 151.25,
+			"name": "Office - Annex",
+			"address": "Test Street",
+		}
+		sync_message_echoes(
+			make_log([{"to": CUSTOMER, "id": "wamid.LOC", "type": "location", "location": location}])
+		)
 
 		saved = self.saved_values()[0]
 		self.assertEqual(saved["content_type"], "text")

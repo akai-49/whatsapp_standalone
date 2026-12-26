@@ -220,8 +220,16 @@ extend_doctype_class = {
 override_whitelisted_methods = {
 	"crm.api.activities.get_activities": "whatsapp_standalone.activity_timeline.get_activities",
 	"frappe_whatsapp.utils.webhook.webhook": "whatsapp_standalone.webhook_adapter.webhook",
-	"crm.api.whatsapp.get_whatsapp_messages": "whatsapp_standalone.chat_view.get_whatsapp_messages",
 	"frappe_whatsapp.frappe_whatsapp.doctype.whatsapp_templates.whatsapp_templates.fetch": "whatsapp_standalone.template_sync.fetch",
+	# CRM 16.10 draws its chat with the screens of Frappe's own `whatsapp` app, and calls the methods of
+	# that app. These entries answer the calls from `frappe_whatsapp`. Do not install both apps on a site.
+	"crm.api.whatsapp.is_whatsapp_enabled": "whatsapp_standalone.chat_send.is_whatsapp_enabled",
+	"whatsapp.whatsapp.api.messages.get_messages": "whatsapp_standalone.chat_view.get_messages",
+	"whatsapp.whatsapp.api.messages.get_conversation": "whatsapp_standalone.chat_send.get_conversation",
+	"whatsapp.whatsapp.api.messages.send_message": "whatsapp_standalone.chat_send.send_message",
+	"whatsapp.whatsapp.api.messages.react_to_message": "whatsapp_standalone.chat_send.react_to_message",
+	"whatsapp.whatsapp.api.messages.send_template": "whatsapp_standalone.chat_send.send_template",
+	"whatsapp.whatsapp.doctype.wa_template.wa_template.get_sendable_templates": "whatsapp_standalone.chat_send.get_sendable_templates",
 }
 #
 # each overriding function accepts a `data` argument;
@@ -250,10 +258,16 @@ doc_events = {
 	},
 	"Communication": {"before_insert": "whatsapp_standalone.email_linking.link_email_to_lead"},
 	"WhatsApp Message": {
+		"validate": "whatsapp_standalone.incoming_leads.link_outgoing_message",
 		"after_insert": "whatsapp_standalone.incoming_leads.create_lead_for_incoming_message",
-		"on_update": "whatsapp_standalone.chat_view.publish_after_commit",
+		"on_update": [
+			"whatsapp_standalone.chat_view.publish_after_commit",
+			"whatsapp_standalone.reply_alerts.record_interaction",
+		],
 	},
 }
+# `custom_crm` calls this hook, because its own override of `get_activities` can win over the one above.
+crm_activity_extensions = ["whatsapp_standalone.activity_timeline.extend_activities"]
 
 # Records shipped in whatsapp_standalone/fixtures; imported on install-app and every migrate.
 fixtures = [

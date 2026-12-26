@@ -1,16 +1,28 @@
-"""Tests for lead creation from incoming WhatsApp messages. `frappe` is mocked; no site or database is used."""
+"""Tests for the link between WhatsApp messages and leads. `frappe` is mocked; no site is used.
+
+The lookup of a number runs its real queries, on an SQLite database in memory.
+"""
 
 import re
+import sqlite3
 import unittest
 from unittest.mock import MagicMock, patch
 
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from whatsapp_standalone.incoming_leads import create_lead_for_incoming_message
+from whatsapp_standalone import hooks
+from whatsapp_standalone.incoming_leads import (
+	create_lead_for_incoming_message,
+	find_record_for,
+	link_outgoing_message,
+)
+from whatsapp_standalone.test_chat_view import at
 
 SITE = "example.test"
 NUMBER = "919876543210"
+OTHER_NUMBER = "15550001111"
 ERROR_TITLE = "WhatsApp lead create failed"
+LINK_ERROR_TITLE = "WhatsApp message link failed"
 NEW_LEAD_NAME = "CRM-LEAD-NEW"
 EXISTING_NAME = "EXISTING"
 NAME_MAX_LENGTH = 140
@@ -33,6 +45,195 @@ def make_message(sender=NUMBER, message_type="Incoming", profile_name="Asha", **
 	return FakeMessage(
 		**{"name": "MSG-1", "type": message_type, "from": sender, "profile_name": profile_name, **extra}
 	)
+
+
+def make_outgoing(to=NUMBER, **extra):
+	return FakeMessage(**{"name": "MSG-1", "type": "Outgoing", "to": to, **extra})
+
+
+class SqlTables:
+	"""The columns that the number lookup reads, in SQLite, behind the calls of `frappe.db`."""
+
+	def __init__(self):
+		self.connection = sqlite3.connect(":memory:")
+		self.connection.executescript(
+			"""create table `tabCRM Lead` (name, mobile_no, phone);
+			create table `tabCRM Deal` (name, mobile_no, phone);
+			create table `tabWhatsApp Message`
+				(creation, type, `from`, `to`, reference_doctype, reference_name);"""
+		)
+
+	def add(self, doctype, **values):
+		"""Insert one row."""
+		columns = ", ".join(f"`{column}`" for column in values)
+		marks = ", ".join("?" for _ in values)
+		self.connection.execute(
+			f"insert into `tab{doctype}` ({columns}) values ({marks})", tuple(values.values())
+		)
+
+	def sql(self, query, values):
+		"""Answer like `frappe.db.sql`."""
+		return tuple(self.connection.execute(query.replace("%s", "?"), values))
+
+	def exists(self, doctype, name):
+		"""Answer like `frappe.db.exists`."""
+		return name if self.sql(f"select name from `tab{doctype}` where name = %s", (name,)) else None
+
+
+class LookupTestCase(unittest.TestCase):
+	"""Runs the number lookup on leads, deals and messages in SQLite."""
+
+	def setUp(self):
+		patcher = patch("whatsapp_standalone.incoming_leads.frappe")
+		self.frappe = patcher.start()
+		self.addCleanup(patcher.stop)
+		self.frappe.get_installed_apps.return_value = ["frappe", "crm"]
+		self.frappe.get_traceback.return_value = "traceback"
+		self.start_again()
+
+	def start_again(self):
+		"""Empty all tables."""
+		self.tables = SqlTables()
+		self.addCleanup(self.tables.connection.close)
+		self.frappe.db.sql.side_effect = self.tables.sql
+		self.frappe.db.exists.side_effect = self.tables.exists
+
+	def add_chat(self, minute, doctype, name, **values):
+		"""Save a message of `NUMBER` that is linked to a record."""
+		values = {"type": "Incoming", "from": NUMBER, **values}
+		self.tables.add(
+			"WhatsApp Message",
+			creation=str(at(minute)),
+			reference_doctype=doctype,
+			reference_name=name,
+			**values,
+		)
+
+
+class TestFindRecordFor(LookupTestCase):
+	def test_number_in_any_format_and_column(self):
+		for doctype in ("CRM Lead", "CRM Deal"):
+			for column in ("mobile_no", "phone"):
+				for stored in (NUMBER, "+91 98765 43210", "+91-98765-43210", "(91) 98765.43210"):
+					with self.subTest(doctype=doctype, column=column, stored=stored):
+						self.start_again()
+						self.tables.add(doctype, name="OTHER", **{column: OTHER_NUMBER})
+						self.tables.add(doctype, name="MATCH", **{column: stored})
+						self.assertEqual(find_record_for(make_message()), (doctype, "MATCH"))
+						self.assertEqual(
+							find_record_for(make_outgoing("+91 98765-43210")), (doctype, "MATCH")
+						)
+
+	def test_answer_goes_to_the_lead_with_the_chat(self):
+		for name in ("LEAD-1", "LEAD-2"):
+			self.tables.add("CRM Lead", name=name, mobile_no=NUMBER)
+		self.tables.add("CRM Deal", name="DEAL-1", mobile_no=NUMBER)
+		steps = (
+			("no chat yet", {}, ("CRM Lead", "LEAD-1")),
+			(
+				"sent to lead 2",
+				{"type": "Outgoing", "from": None, "to": "+91 98765 43210"},
+				("CRM Lead", "LEAD-2"),
+			),
+			("received on the deal", {}, ("CRM Deal", "DEAL-1")),
+			("received on lead 1", {"from": "+91 98765-43210"}, ("CRM Lead", "LEAD-1")),
+			("received on lead 2", {}, ("CRM Lead", "LEAD-2")),
+		)
+		for minute, (label, values, record) in enumerate(steps):
+			with self.subTest(label):
+				if minute:
+					self.add_chat(minute, *record, **values)
+				self.assertEqual(find_record_for(make_message()), record)
+				self.assertEqual(find_record_for(make_outgoing()), record)
+
+	def test_messages_that_do_not_decide_the_lead(self):
+		self.tables.add("CRM Lead", name="LEAD-1", mobile_no=NUMBER)
+		self.tables.add("CRM Lead", name="LEAD-2", mobile_no=NUMBER)
+		self.add_chat(1, "CRM Lead", "LEAD-2")
+		cases = {
+			"newest message is older": (0, "CRM Lead", "LEAD-1", {}),
+			"message of another number": (2, "CRM Lead", "LEAD-1", {"from": OTHER_NUMBER}),
+			"our own number as the sender": (
+				3,
+				"CRM Lead",
+				"LEAD-1",
+				{"type": "Outgoing", "to": OTHER_NUMBER},
+			),
+			"our own number as the receiver": (4, "CRM Lead", "LEAD-1", {"from": OTHER_NUMBER, "to": NUMBER}),
+			"message of an invoice": (5, "Sales Invoice", "INV-1", {}),
+			"message without a record": (6, None, None, {}),
+			"message with half a link": (7, "CRM Lead", "", {}),
+		}
+		for label, (minute, doctype, name, values) in cases.items():
+			with self.subTest(label):
+				self.add_chat(minute, doctype, name, **values)
+				self.assertEqual(find_record_for(make_message()), ("CRM Lead", "LEAD-2"))
+
+	def test_deleted_lead_does_not_get_the_message(self):
+		self.add_chat(1, "CRM Lead", "DELETED")
+		self.assertIsNone(find_record_for(make_message()))
+
+		self.tables.add("CRM Lead", name="LEAD-1", mobile_no=NUMBER)
+		self.assertEqual(find_record_for(make_message()), ("CRM Lead", "LEAD-1"))
+
+	def test_no_number_or_no_crm(self):
+		self.tables.add("CRM Lead", name="NO-NUMBER", mobile_no="", phone="")
+		self.tables.add("CRM Lead", name="LEAD-1", mobile_no=NUMBER)
+		for number in (None, "", "  ", "+-", "abc", 919876543210, [NUMBER], OTHER_NUMBER, NUMBER[2:]):
+			with self.subTest(number=number):
+				self.assertIsNone(find_record_for(make_message(sender=number)))
+				self.assertIsNone(find_record_for(make_outgoing(number)))
+
+		self.frappe.get_installed_apps.return_value = ["frappe"]
+		self.assertIsNone(find_record_for(make_message()))
+
+
+class TestLinkOutgoingMessage(LookupTestCase):
+	def setUp(self):
+		super().setUp()
+		self.tables.add("CRM Lead", name="LEAD-1", mobile_no="+91 98765 43210")
+
+	def test_hook_runs_before_the_message_is_saved(self):
+		self.assertEqual(
+			hooks.doc_events["WhatsApp Message"]["validate"],
+			"whatsapp_standalone.incoming_leads.link_outgoing_message",
+		)
+
+	def test_outgoing_message_gets_its_lead(self):
+		message = make_outgoing()
+
+		link_outgoing_message(message, "validate")
+
+		self.assertEqual((message.reference_doctype, message.reference_name), ("CRM Lead", "LEAD-1"))
+		# The message is not saved yet, so the link must be on the document.
+		self.frappe.db.set_value.assert_not_called()
+
+	def test_messages_that_stay_as_they_are(self):
+		linked = {"reference_doctype": "CRM Lead", "reference_name": "LEAD-9"}
+		cases = {
+			# An incoming message gets its lead after the insert, under a lock.
+			"incoming": make_message(),
+			"already linked": make_outgoing(**linked),
+			"linked to an invoice": make_outgoing(reference_doctype="Sales Invoice", reference_name="INV-1"),
+			"no number": make_outgoing(None),
+			"unknown number": make_outgoing(OTHER_NUMBER),
+		}
+		for label, message in cases.items():
+			with self.subTest(label):
+				before = dict(message.__dict__)
+				link_outgoing_message(message)
+				self.assertEqual(message.__dict__, before)
+		self.frappe.get_doc.assert_not_called()
+
+	def test_error_does_not_stop_a_sent_message(self):
+		# Meta has the message already. An exception would only lose our copy of it.
+		self.frappe.db.sql.side_effect = RuntimeError("db down")
+		message = make_outgoing()
+
+		link_outgoing_message(message)
+
+		self.assertIsNone(message.get("reference_name"))
+		self.frappe.log_error.assert_called_once_with(title=LINK_ERROR_TITLE, message="traceback")
 
 
 class TestCreateLeadForIncomingMessage(unittest.TestCase):
@@ -191,8 +392,8 @@ class TestCreateLeadForIncomingMessage(unittest.TestCase):
 		self.run_handler(make_message())
 
 		queries = [call.args[0] for call in self.frappe.db.sql.call_args_list]
-		self.assertEqual(len(queries), 2)
-		for query in queries:
+		self.assertEqual(len(queries), 3)
+		for query in queries[1:]:  # The first one looks at the messages.
 			for column in ("mobile_no", "phone"):
 				with self.subTest(column=column):
 					expression = column
@@ -207,6 +408,7 @@ class TestCreateLeadForIncomingMessage(unittest.TestCase):
 		payload = "1'; DROP TABLE `tabCRM Lead`;--"
 		self.run_handler(make_message(sender=payload))
 
+		self.assertEqual(self.frappe.db.sql.call_count, 3)
 		for call in self.frappe.db.sql.call_args_list:
 			self.assertNotIn("DROP", call.args[0])
 			self.assertEqual(call.args[1], ("1", "1"))
@@ -230,7 +432,6 @@ class TestCreateLeadForIncomingMessage(unittest.TestCase):
 		)
 
 	def test_new_lead_is_linked_to_the_message(self):
-		# CRM links a message to a lead while validating it, before this lead exists.
 		message = make_message()
 
 		self.run_handler(message)
@@ -277,7 +478,7 @@ class TestCreateLeadForIncomingMessage(unittest.TestCase):
 
 	def test_check_and_insert_happen_while_the_lock_is_held(self):
 		self.run_handler(make_message())
-		self.assertEqual(self.events, ["acquire", "sql", "sql", "insert"])
+		self.assertEqual(self.events, ["acquire", "sql", "sql", "sql", "insert"])
 
 	def test_lock_is_held_until_the_transaction_commits(self):
 		# Until the commit the new lead is invisible to other requests; an earlier release would
@@ -300,11 +501,11 @@ class TestCreateLeadForIncomingMessage(unittest.TestCase):
 	def test_lock_is_released_after_the_check_finds_a_lead(self):
 		self.existing_in = {"CRM Lead"}
 		self.run_handler(make_message())
-		self.assertEqual(self.events, ["acquire", "sql"])
+		self.assertEqual(self.events, ["acquire", "sql", "sql"])
 
 		self.commit()
 
-		self.assertEqual(self.events, ["acquire", "sql", "release"])
+		self.assertEqual(self.events, ["acquire", "sql", "sql", "release"])
 
 	def test_second_message_in_one_request_reuses_the_held_lock(self):
 		self.lock.acquire.side_effect = [True, False]

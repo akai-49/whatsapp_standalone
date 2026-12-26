@@ -1,25 +1,11 @@
-"""Tests for the WhatsApp webhook adapter. `frappe` and `frappe_whatsapp` are mocked."""
+"""Tests for the WhatsApp webhook adapter. `frappe` and the upstream webhook are mocked."""
 
 import json
-import sys
-import types
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import frappe
-
-# Stub frappe_whatsapp.utils.webhook before importing webhook_adapter so tests run without a site.
-_frappe_whatsapp_mod = types.ModuleType("frappe_whatsapp")
-_frappe_whatsapp_utils = types.ModuleType("frappe_whatsapp.utils")
-_frappe_whatsapp_webhook = types.ModuleType("frappe_whatsapp.utils.webhook")
-_frappe_whatsapp_webhook.get = MagicMock(return_value="GET-OK")
-_frappe_whatsapp_webhook.post = MagicMock(return_value=None)
-_frappe_whatsapp_utils.webhook = _frappe_whatsapp_webhook
-_frappe_whatsapp_mod.utils = _frappe_whatsapp_utils
-
-sys.modules.setdefault("frappe_whatsapp", _frappe_whatsapp_mod)
-sys.modules.setdefault("frappe_whatsapp.utils", _frappe_whatsapp_utils)
-sys.modules.setdefault("frappe_whatsapp.utils.webhook", _frappe_whatsapp_webhook)
+from frappe_whatsapp.utils import webhook as _frappe_whatsapp_webhook
 
 from whatsapp_standalone.activity_timeline import _build_row
 from whatsapp_standalone.echoes import MAPS_BASE_URL
@@ -152,7 +138,9 @@ class TestNormaliseMessage(unittest.TestCase):
 	def test_sticker_without_a_media_id_becomes_the_placeholder(self):
 		for sticker in (None, {}, "bad", {"mime_type": "image/webp"}):
 			with self.subTest(sticker=sticker):
-				out = normalise_message({"from": CUSTOMER, "id": "wamid.S2", "type": "sticker", "sticker": sticker})
+				out = normalise_message(
+					{"from": CUSTOMER, "id": "wamid.S2", "type": "sticker", "sticker": sticker}
+				)
 				self.assertEqual(out["text"]["body"], "[Unsupported message type: sticker]")
 
 	def test_message_without_from_uses_from_user_id(self):
@@ -189,7 +177,12 @@ class TestSplitPayload(unittest.TestCase):
 					"changes": [
 						_messages_change(
 							messages=[
-								{"from": CUSTOMER, "id": "wamid.3", "type": "text", "text": {"body": "Three"}},
+								{
+									"from": CUSTOMER,
+									"id": "wamid.3",
+									"type": "text",
+									"text": {"body": "Three"},
+								},
 								{"from": CUSTOMER, "id": "wamid.4", "type": "text", "text": {"body": "Four"}},
 							]
 						)
@@ -217,11 +210,10 @@ class TestWebhook(unittest.TestCase):
 		self.frappe.get_traceback.return_value = "traceback"
 		self.frappe.get_doc.side_effect = lambda values: MagicMock(values=values)
 
-		_frappe_whatsapp_webhook.get.reset_mock()
-		_frappe_whatsapp_webhook.get.side_effect = None
-		_frappe_whatsapp_webhook.get.return_value = "GET-OK"
-		_frappe_whatsapp_webhook.post.reset_mock()
-		_frappe_whatsapp_webhook.post.side_effect = None
+		for name, result in (("get", "GET-OK"), ("post", None)):
+			upstream_patcher = patch.object(_frappe_whatsapp_webhook, name, return_value=result)
+			upstream_patcher.start()
+			self.addCleanup(upstream_patcher.stop)
 
 	def test_get_verification_passes_through_unchanged(self):
 		self.frappe.request.method = "GET"
@@ -274,7 +266,11 @@ class TestWebhook(unittest.TestCase):
 	def test_upstream_sees_a_frappe_dict_form_dict_so_media_files_can_be_saved(self):
 		# frappe's `File.validate` reads `frappe.form_dict.file_size`; a plain dict raises AttributeError.
 		self.frappe.local.form_dict = _make_payload(
-			[_messages_change(messages=[{"from": CUSTOMER, "id": "wamid.V1", "type": "video", "video": {"id": "m1"}}])]
+			[
+				_messages_change(
+					messages=[{"from": CUSTOMER, "id": "wamid.V1", "type": "video", "video": {"id": "m1"}}]
+				)
+			]
 		)
 		seen = []
 		_frappe_whatsapp_webhook.post.side_effect = lambda: seen.append(self.frappe.local.form_dict)
@@ -317,6 +313,37 @@ class TestWebhook(unittest.TestCase):
 		self.assertIn("wamid.FAIL", log_doc_arg["meta_data"])
 		error_msg = self.frappe.log_error.call_args.kwargs.get("message", "")
 		self.assertIn("wamid.FAIL", error_msg)
+
+	def test_rollback_after_a_commit_inside_the_item(self):
+		# An app that saves files in S3 commits after each upload. That removes the savepoint.
+		def rollback(save_point=None):
+			if save_point:
+				raise RuntimeError("SAVEPOINT whatsapp_webhook_item does not exist")
+
+		self.frappe.db.rollback.side_effect = rollback
+		self.frappe.get_traceback.side_effect = lambda: f"traceback {self.frappe.db.rollback.call_count}"
+		self.frappe.local.form_dict = _make_payload(
+			[
+				_messages_change(
+					messages=[
+						{"from": CUSTOMER, "id": "wamid.FAIL", "type": "text", "text": {"body": "Fail"}},
+						{"from": CUSTOMER, "id": "wamid.OK", "type": "text", "text": {"body": "Pass"}},
+					]
+				)
+			]
+		)
+		_frappe_whatsapp_webhook.post.side_effect = [RuntimeError("boom"), None]
+
+		webhook()
+
+		self.assertEqual(
+			self.frappe.db.rollback.call_args_list, [call(save_point="whatsapp_webhook_item"), call()]
+		)
+		self.assertEqual(_frappe_whatsapp_webhook.post.call_count, 2)
+		self.assertIn("wamid.FAIL", self.frappe.get_doc.call_args.args[0]["meta_data"])
+		error = self.frappe.log_error.call_args.kwargs["message"]
+		self.assertIn("traceback 0", error)  # The one of the item, not the one of the rollback.
+		self.assertIn("wamid.FAIL", error)
 
 	def test_failure_while_storing_rollback_log_does_not_raise_or_drop_next_item(self):
 		self.frappe.local.form_dict = _make_payload(
@@ -366,11 +393,7 @@ class TestWebhook(unittest.TestCase):
 
 	def test_status_for_unknown_message_id_stores_log_and_raises_nothing(self):
 		self.frappe.local.form_dict = _make_payload(
-			[
-				_messages_change(
-					statuses=[{"id": "wamid.UNKNOWN", "status": "delivered"}]
-				)
-			]
+			[_messages_change(statuses=[{"id": "wamid.UNKNOWN", "status": "delivered"}])]
 		)
 		self.frappe.db.exists.return_value = None
 

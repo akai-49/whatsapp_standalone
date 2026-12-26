@@ -2,7 +2,7 @@
 
 `frappe_whatsapp` requires `doc.attach` (and `doc.content_type`) to be set when sending a
 template with an IMAGE, VIDEO, or DOCUMENT header, even when the template already defines a
-`sample` file. Frappe CRM's `send_whatsapp_template` does not pass `attach`, so outgoing
+`sample` file. The chat (`chat_send.send_template`) does not pass `attach`, so outgoing
 template messages fail with Meta #132012 unless `attach` is filled from `template.sample`
 before `WhatsAppMessage.before_insert` sends the request.
 """
@@ -11,14 +11,17 @@ import os
 from urllib.parse import quote, unquote, urlparse
 
 import frappe
+import requests
 
 from whatsapp_standalone.delivery_errors import check_marketing_resend_allowed
+from whatsapp_standalone.media_files import send_private_media_by_id
 from whatsapp_standalone.template_params import populate_template_params
 
 OUTGOING_TYPE = "Outgoing"
 TEMPLATE_PAYLOAD_TYPE = "template"
 MEDIA_HEADER_TYPES = ("IMAGE", "VIDEO", "DOCUMENT")
 DEFAULT_DOCUMENT_FILENAME = "document.pdf"
+ERROR_TITLE = "WhatsApp send failed"
 
 
 def populate_template_media(doc, method=None):
@@ -65,9 +68,12 @@ def _encode_media_path(path: str) -> str:
 
 
 def _resolve_document_filename(attach: str | None, link: str | None) -> str:
-	"""Return the `File.file_name` for an attachment, else the decoded URL basename."""
+	"""Return the `File.file_name` for an attachment, else the decoded URL basename.
+
+	The oldest `File` counts. A customer who sends the document back adds a second one with a random name.
+	"""
 	for candidate in _attachment_candidates(attach):
-		file_name = frappe.db.get_value("File", {"file_url": candidate}, "file_name")
+		file_name = frappe.db.get_value("File", {"file_url": candidate}, "file_name", order_by="creation asc")
 		if file_name:
 			return file_name
 
@@ -105,7 +111,11 @@ def _apply_header_media_fixes(doc, data: dict) -> None:
 
 	if header_type == "DOCUMENT" and header:
 		for param in header.get("parameters", []):
-			if isinstance(param, dict) and param.get("type") == "document" and isinstance(param.get("document"), dict):
+			if (
+				isinstance(param, dict)
+				and param.get("type") == "document"
+				and isinstance(param.get("document"), dict)
+			):
 				param["document"]["filename"] = _resolve_document_filename(
 					doc.get("attach"),
 					param["document"].get("link"),
@@ -131,8 +141,26 @@ class WhatsAppMessageTemplateMediaMixin:
 		super().before_insert()
 
 	def notify(self, data: dict):
-		"""Check Marketing resend cooldown, fix media headers, and delegate to `notify`."""
-		if isinstance(data, dict) and data.get("type") == TEMPLATE_PAYLOAD_TYPE and not self.get("message_id"):
+		"""Check Marketing resend cooldown, fix media headers, upload private files, and delegate to `notify`.
+
+		Raises:
+			frappe.ValidationError: Meta refuses the message, or does not answer. The second one is also in the
+				Error Log.
+		"""
+		if (
+			isinstance(data, dict)
+			and data.get("type") == TEMPLATE_PAYLOAD_TYPE
+			and not self.get("message_id")
+		):
 			check_marketing_resend_allowed(self)
 		_apply_header_media_fixes(self, data)
-		return super().notify(data)
+
+		# `frappe_whatsapp` takes the reason of an error from the last answer of Meta. Without one, or with a
+		# page of a proxy, it stops with a Python error, and the user would read that one.
+		frappe.flags.integration_request = None
+		try:
+			send_private_media_by_id(self, data)
+			return super().notify(data)
+		except (AttributeError, ValueError, requests.RequestException):
+			frappe.log_error(title=ERROR_TITLE, message=frappe.get_traceback())
+			frappe.throw("WhatsApp did not answer. Try again later.")

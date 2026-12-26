@@ -5,6 +5,8 @@ import json
 import os
 import unittest
 
+import frappe
+
 from whatsapp_standalone import hooks
 
 FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
@@ -12,6 +14,17 @@ LEAD_SOURCE_FILE = "crm_lead_source.json"
 NOTIFICATION_FILE = "notification.json"
 SOURCE_NAME = "WhatsApp"
 NOTIFICATION_NAME = "New WhatsApp Lead"
+
+# The server calls of the WhatsApp tab in CRM 16.10. Without the first one there is no tab.
+CRM_CHAT_CALLS = {
+	"crm.api.whatsapp.is_whatsapp_enabled",
+	"whatsapp.whatsapp.api.messages.get_messages",
+	"whatsapp.whatsapp.api.messages.get_conversation",
+	"whatsapp.whatsapp.api.messages.send_message",
+	"whatsapp.whatsapp.api.messages.react_to_message",
+	"whatsapp.whatsapp.api.messages.send_template",
+	"whatsapp.whatsapp.doctype.wa_template.wa_template.get_sendable_templates",
+}
 
 
 def load_fixture(file_name):
@@ -91,6 +104,17 @@ class TestHooks(unittest.TestCase):
 		module_name, function_name = handler.rsplit(".", 1)
 		self.assertEqual(handler, "whatsapp_standalone.activity_timeline.get_activities")
 		self.assertTrue(callable(getattr(importlib.import_module(module_name), function_name)))
+
+	def test_every_call_of_the_crm_chat_is_answered(self):
+		self.assertLessEqual(CRM_CHAT_CALLS, hooks.override_whitelisted_methods.keys())
+
+	def test_every_override_is_whitelisted(self):
+		for original, override in hooks.override_whitelisted_methods.items():
+			with self.subTest(original=original):
+				module_name, function_name = override.rsplit(".", 1)
+				self.assertIn(
+					getattr(importlib.import_module(module_name), function_name), frappe.whitelisted
+				)
 
 	def test_no_timeline_entry_is_made_for_whatsapp_messages(self):
 		# They showed in the Emails tab of CRM; the WhatsApp tab is where messages belong.

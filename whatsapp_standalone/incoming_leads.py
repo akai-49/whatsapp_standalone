@@ -1,14 +1,18 @@
-"""Create a CRM Lead from the first incoming WhatsApp message of an unknown number.
+"""Link WhatsApp messages to CRM: each message to its lead or deal, and a new lead for an unknown sender.
 
-`frappe_whatsapp` saves every incoming message as a `WhatsApp Message`. This module turns the
-first message from a number that is not yet a lead or a deal into a `CRM Lead`.
+`frappe_whatsapp` saves every message as a `WhatsApp Message`. CRM 16.10 links only the messages of
+Frappe's own `whatsapp` app, so this module links these. The first message from a number that is not
+yet a lead or a deal becomes a `CRM Lead`.
 """
 
 import frappe
 from redis.exceptions import RedisError
 
+from whatsapp_standalone.chat_view import MESSAGE_DOCTYPE, get_customer_number
+
 CRM_APP = "crm"
 INCOMING_TYPE = "Incoming"
+OUTGOING_TYPE = "Outgoing"
 LEAD_DOCTYPE = "CRM Lead"
 DEAL_DOCTYPE = "CRM Deal"
 LEAD_SOURCE = "WhatsApp"
@@ -21,6 +25,7 @@ LOCK_WAIT_SECONDS = 2
 HELD_LOCKS_FLAG = "whatsapp_held_lead_locks"
 ERROR_TITLE = "WhatsApp lead create failed"
 LOCK_ERROR_TITLE = "WhatsApp lead create skipped: number is locked"
+LINK_ERROR_TITLE = "WhatsApp message link failed"
 # `mobile_no` and `phone` are stored in mixed formats ("+91 90195 32735", "+91-98765-43210").
 NUMBER_COLUMNS = ("mobile_no", "phone")
 NUMBER_SEPARATORS = (" ", "+", "-", "(", ")", ".")
@@ -41,7 +46,7 @@ def create_lead_for_incoming_message(doc, method=None):
 	"""
 	if doc.type != INCOMING_TYPE:
 		return
-	digits = _normalise_number(doc.get("from"))
+	digits = get_customer_number(doc)
 	if not digits or CRM_APP not in frappe.get_installed_apps():
 		return
 
@@ -51,6 +56,40 @@ def create_lead_for_incoming_message(doc, method=None):
 	except Exception:
 		frappe.db.rollback(save_point=SAVE_POINT)
 		frappe.log_error(title=ERROR_TITLE, message=frappe.get_traceback())
+
+
+def link_outgoing_message(doc, method=None):
+	"""Link an outgoing message to the lead or deal of its number, so that it shows in the chat.
+
+	`validate` hook of `WhatsApp Message`. A link that is already set stays.
+
+	Args:
+		doc: the `WhatsApp Message`, which Meta has already received.
+		method: the doc event name; not used.
+
+	Side effects: sets `reference_doctype` and `reference_name` on `doc`. Never raises, because the
+	message would then be sent but not saved. A failure goes to the Error Log.
+	"""
+	if doc.type != OUTGOING_TYPE or doc.get("reference_name"):
+		return
+	try:
+		record = find_record_for(doc)
+	except Exception:
+		frappe.log_error(title=LINK_ERROR_TITLE, message=frappe.get_traceback())
+		return
+	if record:
+		doc.reference_doctype, doc.reference_name = record
+
+
+def find_record_for(message) -> tuple[str, str] | None:
+	"""Return `(doctype, name)` of the lead or deal that a message belongs to.
+
+	Returns None when no record has the number, or when CRM is not installed.
+	"""
+	digits = get_customer_number(message)
+	if not digits or CRM_APP not in frappe.get_installed_apps():
+		return None
+	return _find_record(digits)
 
 
 def _create_lead_under_lock(doc, digits):
@@ -104,13 +143,6 @@ def _hold_lock(digits):
 	return True
 
 
-def _normalise_number(sender):
-	"""Return only the digits of a sender number, or an empty string if there are none."""
-	if not isinstance(sender, str):
-		return ""
-	return "".join(char for char in sender if char.isdigit())
-
-
 def _get_lock_name(digits):
 	"""Return the Redis lock name; it holds the site so sites on one bench never share a lock."""
 	return f"{LOCK_KEY_PREFIX}:{frappe.local.site}:{digits}"
@@ -125,14 +157,16 @@ def _digits_only_sql(column):
 
 
 def _find_record(digits):
-	"""Return `(doctype, name)` of the CRM Lead, else CRM Deal, that has this number, or None.
+	"""Return `(doctype, name)` of the record with the chat of this number, else a CRM Lead, else a CRM Deal.
 
-	The number is matched in `mobile_no` and in `phone`.
+	The number of a lead or deal is matched in `mobile_no` and in `phone`. Returns None if there is none.
 	"""
 	# ponytail: exact match on the full digit string; a number saved without its country code
 	# is not matched. Add a suffix match if that causes duplicate leads. replace() also defeats
-	# any index on the number columns, so this scans both tables; store a digits-only column if
+	# any index on the number columns, so this scans the tables; store a digits-only column if
 	# they grow to hundreds of thousands of rows.
+	if record := _find_record_with_chat(digits):
+		return record
 	conditions = " or ".join(f"{_digits_only_sql(column)} = %s" for column in NUMBER_COLUMNS)
 	for doctype in (LEAD_DOCTYPE, DEAL_DOCTYPE):
 		rows = frappe.db.sql(
@@ -144,14 +178,27 @@ def _find_record(digits):
 	return None
 
 
-def _link_message(doc, doctype, name):
-	"""Point the message at its lead or deal.
+def _find_record_with_chat(digits):
+	"""Return `(doctype, name)` of the lead or deal with the newest message of this number, or None.
 
-	CRM does this while validating a message, which is before the lead of a new number exists.
-	Without it the message is missing from the WhatsApp tab of the lead.
+	One number can be on several leads. An answer belongs to the lead that wrote to the customer.
 	"""
+	sent = f"type = '{OUTGOING_TYPE}' and {_digits_only_sql('`to`')} = %s"
+	received = f"type = '{INCOMING_TYPE}' and {_digits_only_sql('`from`')} = %s"
+	rows = frappe.db.sql(
+		f"""select reference_doctype, reference_name from `tab{MESSAGE_DOCTYPE}`
+		where (({sent}) or ({received}))
+			and reference_doctype in ('{LEAD_DOCTYPE}', '{DEAL_DOCTYPE}') and reference_name != ''
+		order by creation desc limit 1""",
+		(digits, digits),
+	)
+	return rows[0] if rows and frappe.db.exists(*rows[0]) else None
+
+
+def _link_message(doc, doctype, name):
+	"""Point a saved message at its lead or deal, so that it shows in the WhatsApp tab."""
 	values = {"reference_doctype": doctype, "reference_name": name}
-	frappe.db.set_value("WhatsApp Message", doc.name, values, update_modified=False)
+	frappe.db.set_value(MESSAGE_DOCTYPE, doc.name, values, update_modified=False)
 	doc.update(values)
 
 

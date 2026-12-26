@@ -4,7 +4,8 @@ import re
 import unittest
 from unittest.mock import MagicMock, patch
 
-from whatsapp_standalone.activity_timeline import get_activities
+from whatsapp_standalone import hooks
+from whatsapp_standalone.activity_timeline import extend_activities, get_activities
 
 CRM_ACTIVITIES = "crm.api.activities.get_activities"
 LEAD = "CRM-LEAD-1"
@@ -80,6 +81,20 @@ class TestGetActivities(unittest.TestCase):
 				self.crm_result = result
 				self.assertIs(get_activities(LEAD), result)
 
+	# --- next to custom_crm ------------------------------------------------------------
+
+	def test_extend_activities(self):
+		self.assertEqual(
+			hooks.crm_activity_extensions, ["whatsapp_standalone.activity_timeline.extend_activities"]
+		)
+		given = [self.version]
+
+		result = extend_activities(LEAD, given)
+
+		self.assertEqual(given, [self.version])
+		self.assertEqual(result, [self.version, *self.rows()])
+		self.assertEqual(len(result), 2)
+
 	# --- which messages ----------------------------------------------------------------
 
 	def test_lead_rows_come_from_the_messages_of_the_lead(self):
@@ -101,6 +116,18 @@ class TestGetActivities(unittest.TestCase):
 
 		filters = self.frappe.get_all.call_args.kwargs["filters"]
 		self.assertEqual(filters["reference_name"], ["in", [DEAL, LEAD]])
+
+	def test_deal_rows_leave_out_a_lead_that_the_user_may_not_read(self):
+		"""CRM hides the history of such a lead in its deal."""
+		self.frappe.has_permission.return_value = False
+
+		for read in (get_activities, lambda name: extend_activities(name, [])):
+			with self.subTest(read=read):
+				read(DEAL)
+
+				self.frappe.has_permission.assert_called_with("CRM Lead", "read", LEAD)
+				filters = self.frappe.get_all.call_args.kwargs["filters"]
+				self.assertEqual(filters["reference_name"], ["in", [DEAL]])
 
 	def test_deal_without_a_lead_uses_only_its_own_messages(self):
 		self.frappe.db.get_value.return_value = None
@@ -139,7 +166,9 @@ class TestGetActivities(unittest.TestCase):
 		self.messages = [make_message(type="Outgoing", to="919876543210", owner="Guest")]
 		self.assertEqual(self.rows()[0]["owner"], ACCOUNT)
 
-		self.messages = [make_message(type="Outgoing", to="919876543210", owner="Guest", whatsapp_account=None)]
+		self.messages = [
+			make_message(type="Outgoing", to="919876543210", owner="Guest", whatsapp_account=None)
+		]
 		self.assertEqual(self.rows()[0]["owner"], "WhatsApp")
 
 	def test_reaction_row_shows_the_emoji(self):

@@ -6,6 +6,7 @@ is set, `send_template` reads values from that dict instead.
 """
 
 import types
+from collections.abc import Iterable
 
 import frappe
 
@@ -34,24 +35,32 @@ def populate_template_params(doc) -> None:
 		["sample_values", "field_names"],
 		as_dict=True,
 	)
-	if not template or not template.get("sample_values"):
-		return
-
-	raw_fields = template.get("field_names") or template.get("sample_values")
-	field_names = [f.strip() for f in raw_fields.split(",") if f.strip()]
+	field_names = get_field_names(template) if template else []
 	if not field_names:
 		return
 
 	ref_doc = frappe.get_doc(doc.get("reference_doctype"), doc.get("reference_name"))
-	meta = frappe.get_meta(doc.get("reference_doctype"))
-
-	custom_values = {}
-	for field_name in field_names:
-		custom_values[field_name] = _resolve_field_value(ref_doc, meta, field_name)
-
 	if flags is None:
 		doc.flags = types.SimpleNamespace()
-	doc.flags.custom_ref_doc = custom_values
+	doc.flags.custom_ref_doc = get_field_values(ref_doc, field_names)
+
+
+def get_field_names(template: dict) -> list[str]:
+	"""Return the fields that fill `{{1}}`, `{{2}}`, ... of a template, in this order.
+
+	As in `frappe_whatsapp`, a template without `sample_values` has none, and `sample_values` holds the
+	names when `field_names` is empty.
+	"""
+	if not template.get("sample_values"):
+		return []
+	raw_fields = template.get("field_names") or template.get("sample_values")
+	return [name.strip() for name in raw_fields.split(",") if name.strip()]
+
+
+def get_field_values(ref_doc, field_names: Iterable[str]) -> dict[str, str]:
+	"""Return the text of each field of `ref_doc` as a template shows it."""
+	meta = frappe.get_meta(ref_doc.get("doctype"))
+	return {name: _resolve_field_value(ref_doc, meta, name) for name in field_names}
 
 
 def _resolve_field_value(ref_doc, meta, field_name: str):

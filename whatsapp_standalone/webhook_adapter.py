@@ -171,8 +171,12 @@ def _process_item(item: dict) -> None:
 		if status_payload:
 			record_status_error(status_payload)
 	except Exception:
-		frappe.db.rollback(save_point=SAVE_POINT)
 		traceback_text = frappe.get_traceback()
+		try:
+			frappe.db.rollback(save_point=SAVE_POINT)
+		except Exception:
+			# An app that saves files in S3 commits after each upload. That removes the savepoint.
+			frappe.db.rollback()
 		payload_json = json.dumps(item, default=str)
 		try:
 			_log_payload(item)

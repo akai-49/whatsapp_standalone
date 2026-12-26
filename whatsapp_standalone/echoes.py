@@ -138,6 +138,7 @@ def _attach_echo_media(message, echo: dict, account: str) -> None:
 				"attached_to_name": message.name,
 				"content": media_resp.content,
 				"attached_to_field": "attach",
+				"is_private": 1,
 			}
 		).save(ignore_permissions=True)
 

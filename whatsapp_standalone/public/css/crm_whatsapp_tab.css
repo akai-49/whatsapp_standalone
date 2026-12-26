@@ -14,7 +14,15 @@
 	order: -1;
 }
 
-/* Keep bullet markers inside WhatsApp message bubbles (CRM renders bulleted lines as bare <li>). */
-.activity li {
-	list-style-position: inside;
+/* The chat is the only part of CRM with the role "log". Comments and calls share its other classes. */
+
+/* Show bullet markers in message bubbles. CRM draws a line of a list as a bare <li>, in a <ul> without markers. */
+[role="log"] li {
+	list-style: disc inside;
+}
+
+/* Give the player of a voice note the width of the browser. CRM sets 100% of a bubble that has no width of its own. */
+[role="log"] audio {
+	width: revert;
+	max-width: 100%;
 }

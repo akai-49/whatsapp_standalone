@@ -1,12 +1,20 @@
 """Tests for auto-populating template header media on outgoing WhatsApp messages."""
 
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
+import frappe
+import requests
+from frappe_whatsapp.frappe_whatsapp.doctype.whatsapp_message import whatsapp_message
+
+from whatsapp_standalone import template_media
 from whatsapp_standalone.template_media import (
 	WhatsAppMessageTemplateMediaMixin,
+	_resolve_document_filename,
 	populate_template_media,
 )
+from whatsapp_standalone.test_chat_view import FakeTables, at, fake_throw
 
 
 class FakeMessage:
@@ -121,7 +129,9 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 			"header_type": "IMAGE",
 			"sample": "/files/promo.png",
 		}
-		doc = FakeMessage(type="Outgoing", use_template=0, template="promo-en", attach=None, content_type=None)
+		doc = FakeMessage(
+			type="Outgoing", use_template=0, template="promo-en", attach=None, content_type=None
+		)
 
 		populate_template_media(doc)
 
@@ -206,7 +216,7 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 		class ExtendedMessage(WhatsAppMessageTemplateMediaMixin, FakeBaseMessage):
 			pass
 
-		def get_value_with_file(doctype, filters, fieldname=None, as_dict=False):
+		def get_value_with_file(doctype, filters, fieldname=None, as_dict=False, order_by=None):
 			if doctype == "WhatsApp Templates":
 				return "DOCUMENT"
 			if doctype == "File":
@@ -246,7 +256,7 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 		self.assertEqual(filename, "Company Profile 2026.pdf")
 
 		# Fallback to decoded basename when no File record exists
-		def get_value_no_file(doctype, filters, fieldname=None, as_dict=False):
+		def get_value_no_file(doctype, filters, fieldname=None, as_dict=False, order_by=None):
 			if doctype == "WhatsApp Templates":
 				return "DOCUMENT"
 			return None
@@ -258,6 +268,23 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 			"filename"
 		]
 		self.assertEqual(filename_fallback, "Company Profile 2026.pdf")
+
+	def test_document_is_named_after_the_oldest_file_with_its_address(self):
+		# Frappe keeps equal content once. A customer who sends the PDF back adds a second name for it.
+		url = "/files/Company Profile.pdf"
+		tables = FakeTables(
+			{
+				"File": [
+					{"file_url": url, "file_name": "b5b5624113.pdf", "creation": at(2)},
+					{"file_url": url, "file_name": "Company Profile.pdf", "creation": at(1)},
+				]
+			}
+		)
+		self.frappe.db.get_value.side_effect = tables.get_value
+
+		self.assertEqual(
+			_resolve_document_filename("/files/Company%20Profile.pdf", None), "Company Profile.pdf"
+		)
 
 	def test_notify_adds_video_header_when_upstream_omits_it(self):
 		sent_payloads = []
@@ -297,3 +324,82 @@ class TestPopulateTemplateMedia(unittest.TestCase):
 			header["parameters"],
 			[{"type": "video", "video": {"link": "https://example.com/files/intro%20clip.mp4"}}],
 		)
+
+
+class _RealMessage(WhatsAppMessageTemplateMediaMixin, whatsapp_message.WhatsAppMessage):
+	"""The message of `frappe_whatsapp` with our mixin, without its DocType."""
+
+	def __init__(self):
+		self.whatsapp_account = "Main"
+
+
+class TestSendWithoutAnAnswer(unittest.TestCase):
+	"""`frappe_whatsapp` reads the reason of a failed send from the answer of Meta, also when there is none."""
+
+	NO_ANSWER = "WhatsApp did not answer. Try again later."
+
+	def setUp(self):
+		self.frappe = MagicMock()
+		self.frappe.throw.side_effect = fake_throw
+		self.frappe.flags.integration_request = None
+		self.message = _RealMessage()
+		for module in (template_media, whatsapp_message):
+			patcher = patch.object(module, "frappe", self.frappe)
+			patcher.start()
+			self.addCleanup(patcher.stop)
+
+	def send(self, error=None, answer=None):
+		"""Send a text. Like Frappe, keep the `answer` of Meta in the flags before `error` is raised."""
+
+		def post(*args, **kwargs):
+			if answer:
+				self.frappe.flags.integration_request = answer
+			if error:
+				raise error
+			return answer.json()
+
+		with patch.object(whatsapp_message, "make_post_request", post):
+			self.message.notify({"type": "text", "text": {"body": "Hello"}})
+
+	def test_the_user_gets_a_readable_reason(self):
+		html = MagicMock()
+		html.json.side_effect = requests.JSONDecodeError("Expecting value", "<html>", 0)
+		cases = {
+			"no connection": {"error": requests.ConnectionError("Connection refused")},
+			"timeout": {"error": requests.Timeout("Read timed out")},
+			"page of a proxy": {"error": requests.HTTPError("502 Bad Gateway"), "answer": html},
+		}
+		for label, values in cases.items():
+			with self.subTest(label):
+				self.frappe.log_error.reset_mock()
+				self.frappe.flags.integration_request = None
+				with self.assertRaises(frappe.ValidationError) as raised:
+					self.send(**values)
+				self.assertEqual(str(raised.exception), self.NO_ANSWER)
+				self.frappe.log_error.assert_called_once_with(
+					title="WhatsApp send failed", message=self.frappe.get_traceback()
+				)
+
+	def test_the_answer_to_an_earlier_message_is_not_the_reason(self):
+		"""One job can send many messages. All of them use the same flags."""
+		self.frappe.flags.integration_request = SimpleNamespace(
+			json=lambda: {"messages": [{"id": "wamid.1"}]}
+		)
+
+		with self.assertRaises(frappe.ValidationError) as raised:
+			self.send(error=requests.ConnectionError("Connection refused"))
+		self.assertEqual(str(raised.exception), self.NO_ANSWER)
+
+	def test_the_reason_of_meta_stays(self):
+		refusal = {"error": {"message": "(#131047) Re-engagement message", "code": 131047}}
+
+		with self.assertRaises(frappe.ValidationError) as raised:
+			self.send(requests.HTTPError("400 Bad Request"), SimpleNamespace(json=lambda: refusal))
+		self.assertEqual(str(raised.exception), "(#131047) Re-engagement message")
+		self.frappe.log_error.assert_not_called()
+
+	def test_message_that_meta_takes(self):
+		self.send(answer=SimpleNamespace(json=lambda: {"messages": [{"id": "wamid.2"}]}))
+
+		self.assertEqual(self.message.message_id, "wamid.2")
+		self.frappe.throw.assert_not_called()
