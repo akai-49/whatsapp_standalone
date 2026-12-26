@@ -223,7 +223,10 @@ override_whitelisted_methods = {
 	"frappe_whatsapp.frappe_whatsapp.doctype.whatsapp_templates.whatsapp_templates.fetch": "whatsapp_standalone.template_sync.fetch",
 	# CRM 16.10 draws its chat with the screens of Frappe's own `whatsapp` app, and calls the methods of
 	# that app. These entries answer the calls from `frappe_whatsapp`. Do not install both apps on a site.
+	"crm.api.whatsapp.is_whatsapp_enabled": "whatsapp_standalone.chat_send.is_whatsapp_enabled",
 	"whatsapp.whatsapp.api.messages.get_messages": "whatsapp_standalone.chat_view.get_messages",
+	"whatsapp.whatsapp.api.messages.get_conversation": "whatsapp_standalone.chat_send.get_conversation",
+	"whatsapp.whatsapp.doctype.wa_template.wa_template.get_sendable_templates": "whatsapp_standalone.chat_send.get_sendable_templates",
 }
 #
 # each overriding function accepts a `data` argument;

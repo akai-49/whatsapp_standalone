@@ -152,7 +152,8 @@ class FakeTables(dict):
 			operator, operand = wanted if isinstance(wanted, list) else ("=", wanted)
 			value = row.get(field)
 			if operator == "in":
-				matches = value in operand
+				# Frappe finds an empty column too when the list has an empty string.
+				matches = value in operand or (value is None and "" in operand)
 			elif operator == "!=":
 				matches = value != operand
 			elif operator == "=":
